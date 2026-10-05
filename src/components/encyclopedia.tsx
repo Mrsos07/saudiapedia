@@ -62,6 +62,36 @@ export function PhotoCredit({ image, locale, credit: cmsCredit }: { image: strin
   return <span className="photo-credit">{credit[locale]} · <Link href={`/${locale}/credits`}>{credit.author} / {credit.license}</Link></span>;
 }
 
+function ArticleDate({ value, locale }: { value?: string; locale: Locale }) {
+  if (!value) return null;
+  const date = new Date(value);
+  return <time dateTime={date.toISOString()}>{new Intl.DateTimeFormat(locale === 'ar' ? 'ar' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Riyadh' }).format(date)}</time>;
+}
+
+/** Homepage "latest articles": one featured story and a ranked list, then quick links to every section. */
+export function LatestArticles({ entries, sections, locale }: { entries: Entry[]; sections: readonly NavigationItem[]; locale: Locale }) {
+  const ar = locale === 'ar';
+  const [featured, ...rest] = entries;
+  if (!featured) return null;
+  const sectionLabel = (entry: Entry) => sections.find(item => item.path === (['people', 'rulers'].includes(entry.section) ? 'notable-figures' : entry.section))?.[locale];
+  const meta = (entry: Entry) => <div className="latest-meta">{sectionLabel(entry) && <span className="latest-section-name">{sectionLabel(entry)}</span>}<span>{entry.category[locale]}</span><ArticleDate value={entry.datePublished} locale={locale} /></div>;
+  return <section id="latest" className="container section latest-section" aria-labelledby="latest-title">
+    <div className="section-heading"><div><h2 id="latest-title">{ar ? 'أحدث المقالات' : 'Latest articles'}</h2><p className="section-description">{ar ? 'آخر ما أُضيف إلى الموسوعة من مقالات موثقة بالمصادر، باللغتين العربية والإنجليزية.' : 'The newest sourced articles added to the encyclopedia, in Arabic and English.'}</p></div><Link className="text-link" href={`/${locale}/search`}>{ar ? 'تصفح جميع المقالات' : 'Browse all articles'} <Arrow locale={locale} /></Link></div>
+    <div className="latest-grid">
+      <article className="latest-feature">
+        <Link href={entryPath(featured, locale)} className="latest-feature-image" tabIndex={-1} aria-hidden="true"><PublicImage src={featured.image} alt="" fill priority={false} sizes="(max-width: 900px) 100vw, 58vw" /></Link>
+        <div className="latest-feature-body">{meta(featured)}<h3><Link href={entryPath(featured, locale)}>{featured.title[locale]}</Link></h3><p>{featured.summary[locale]}</p><Link className="card-link" href={entryPath(featured, locale)}>{ar ? 'اقرأ المقال' : 'Read article'} <Arrow locale={locale} /></Link></div>
+        <PhotoCredit image={featured.image} locale={locale} credit={featured.imageCredit} />
+      </article>
+      <ol className="latest-list">{rest.map(entry => <li key={`${entry.section}/${entry.slug}`}><article className="latest-item">
+        <Link href={entryPath(entry, locale)} className="latest-thumb" tabIndex={-1} aria-hidden="true"><PublicImage src={entry.image} alt="" fill sizes="132px" /></Link>
+        <div className="latest-item-body">{meta(entry)}<h3><Link href={entryPath(entry, locale)}>{entry.title[locale]}</Link></h3><p>{entry.summary[locale]}</p><PhotoCredit image={entry.image} locale={locale} credit={entry.imageCredit} /></div>
+      </article></li>)}</ol>
+    </div>
+    {sections.length > 0 && <nav id="explore" className="latest-sections" aria-label={ar ? 'أقسام الموسوعة' : 'Encyclopedia sections'}><span>{ar ? 'تصفح حسب القسم' : 'Browse by section'}</span>{sections.map(item => <Link key={item.path} href={`/${locale}/${item.path}`}>{item[locale]}</Link>)}</nav>}
+  </section>;
+}
+
 function RegionMap({ regions, locale }: { regions: Entry[]; locale: Locale }) {
   const ar = locale === 'ar';
   const labels = ar

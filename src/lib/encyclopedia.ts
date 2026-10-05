@@ -81,6 +81,17 @@ export function matchesSection(entry: Entry, section: string): boolean {
   return entry.section === section;
 }
 
+/** Newest first by CMS publication date (then last update); undated seed previews keep their order after dated entries. */
+export function latestEntries(items: Entry[], count: number): Entry[] {
+  const time = (value?: string) => (value ? Date.parse(value) : Number.NaN);
+  return items.map((entry, index) => ({ entry, index })).sort((a, b) => {
+    const [pa, pb] = [time(a.entry.datePublished), time(b.entry.datePublished)];
+    if (Number.isNaN(pa) !== Number.isNaN(pb)) return Number.isNaN(pa) ? 1 : -1;
+    const modified = (entry: Entry, published: number) => time(entry.dateModified) || published;
+    return (pb - pa) || (modified(b.entry, pb) - modified(a.entry, pa)) || a.index - b.index;
+  }).slice(0, count).map(item => item.entry);
+}
+
 export function administrativeRegions(items: Entry[]): Entry[] {
   return ['riyadh', 'makkah', 'madinah', 'qassim', 'eastern-province', 'asir', 'tabuk', 'hail', 'northern-borders', 'jazan', 'najran', 'bahah', 'jawf'].flatMap(slug => {
     const entry = items.find(item => item.section === 'regions' && item.slug === slug);

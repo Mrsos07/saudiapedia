@@ -137,7 +137,7 @@ test('Arabic home, article and equivalent English route', async ({ page }) => {
     expect((await page.request.get(asset)).status(), asset).toBe(200);
   }
   await expect(page.getByText('أرضٌ تختصر عوالم')).toHaveCount(0);
-  await page.locator('h3 a', { hasText: 'الدولة السعودية الأولى' }).click();
+  await page.locator('#saudi-history h3 a', { hasText: 'الدولة السعودية الأولى' }).click();
   await expect(page).toHaveURL(/\/ar\/history\/first-saudi-state$/);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('الدولة السعودية الأولى');
   await expect(page.getByText('هذه مقدمة تجريبية غير معتمدة.', { exact: false })).toBeVisible();
@@ -192,6 +192,24 @@ test('region navigation, pagination and required public credits', async ({ page 
   await expect(page.locator('.credit-card')).toHaveCount(7);
   await expect(page.getByText('Sammy Six', { exact: true })).toBeVisible();
   await expect(page.getByText('S0lL0 TRAVELER', { exact: true })).toBeVisible();
+});
+
+test('homepage latest articles: featured story, ranked list and section links replace the old section strips', async ({ page }) => {
+  await page.goto('/ar');
+  const latest = page.locator('#latest');
+  await expect(latest.getByRole('heading', { level: 2 })).toHaveText('أحدث المقالات');
+  await expect(latest.locator('.latest-feature h3 a')).toHaveCount(1);
+  await expect(latest.locator('.latest-list > li')).toHaveCount(5);
+  await expect(page.locator('.discovery-strip, #more-sections')).toHaveCount(0);
+  await expect(latest.locator('#explore a').first()).toHaveAttribute('href', '/ar/history');
+  await page.getByRole('link', { name: 'أحدث المقالات', exact: true }).click();
+  await expect(page).toHaveURL(/#latest$/);
+  const href = await latest.locator('.latest-list h3 a').first().getAttribute('href');
+  await latest.locator('.latest-list h3 a').first().click();
+  await expect(page).toHaveURL(new RegExp(`${href}$`));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/ar#latest');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 test('homepage hero cycles through credited Saudi scenes, one visible credit at a time', async ({ page }) => {

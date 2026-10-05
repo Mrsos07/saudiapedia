@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   entries, entryPath, isLocale, localize, normalizeSearch, searchEntries, matchesSection,
-  resolveSectionLabel, seedSectionLabels, saudiStateHistory, administrativeRegions,
+  resolveSectionLabel, seedSectionLabels, saudiStateHistory, administrativeRegions, latestEntries,
   type Entry, type Localized,
 } from '../../src/lib/encyclopedia';
 import { validHTTPURL } from '../../src/collections/access';
@@ -22,6 +22,15 @@ test('leaders and biographies share one navigation entry and localized section l
     assert.equal(resolveSectionLabel('people', locale, { ar: 'الشخصيات', en: 'People' }), locale === 'ar' ? 'الشخصيات' : 'People', 'the CMS name wins');
     assert.equal(resolveSectionLabel('custom-section', locale, { ar: 'قسم مخصص', en: 'Custom section' }), locale === 'ar' ? 'قسم مخصص' : 'Custom section');
   }
+});
+
+test('latest articles are newest first by publication, then update; undated previews follow in order', () => {
+  const entry = (slug: string, datePublished?: string, dateModified?: string) => ({ slug, datePublished, dateModified }) as unknown as Entry;
+  const items = [entry('seed-a'), entry('old', '2026-09-01T00:00:00Z'), entry('new', '2026-09-30T00:00:00Z'), entry('seed-b'),
+    entry('same-day-updated', '2026-09-30T00:00:00Z', '2026-10-01T00:00:00Z')];
+  assert.deepEqual(latestEntries(items, 10).map(item => item.slug), ['same-day-updated', 'new', 'old', 'seed-a', 'seed-b']);
+  assert.deepEqual(latestEntries(items, 2).map(item => item.slug), ['same-day-updated', 'new']);
+  assert.equal(items[0].slug, 'seed-a', 'input order is not mutated');
 });
 
 test('merged people listing includes every biography and ruler without altering article routes', () => {
