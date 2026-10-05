@@ -241,14 +241,14 @@ test('header dropdown opens on hover or toggle, closes on leave, Escape and navi
   await expect(page.locator('.desktop-nav .nav-item.open')).toHaveCount(0);
 });
 
-test('homepage latest articles: featured story, ranked list and section links replace the old section strips', async ({ page }) => {
+test('homepage latest articles: featured story and ranked list replace the old section strips', async ({ page }) => {
   await page.goto('/ar');
   const latest = page.locator('#latest');
   await expect(latest.getByRole('heading', { level: 2 })).toHaveText('أحدث المقالات');
   await expect(latest.locator('.latest-feature h3 a')).toHaveCount(1);
   await expect(latest.locator('.latest-list > li')).toHaveCount(5);
   await expect(page.locator('.discovery-strip, #more-sections')).toHaveCount(0);
-  await expect(latest.locator('#explore a').first()).toHaveAttribute('href', '/ar/history');
+  await expect(page.locator('.latest-sections, #explore')).toHaveCount(0);
   await page.getByRole('link', { name: 'أحدث المقالات', exact: true }).click();
   await expect(page).toHaveURL(/#latest$/);
   const href = await latest.locator('.latest-list h3 a').first().getAttribute('href');

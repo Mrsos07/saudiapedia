@@ -219,9 +219,7 @@ button, a { transition: color 180ms ease, background-color 180ms ease, border-co
 .latest-item-body h3 { font-size: 21px; line-height: 1.35; }
 .latest-item-body p { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: 16px; line-height: 1.6; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .latest-item-body .photo-credit { color: var(--muted); font-size: 11px; }
-.latest-sections { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-block-start: 44px; padding-block-start: 28px; border-block-start: 1px solid var(--line); }
-.latest-sections > span { margin-inline-end: 8px; color: var(--muted); font-size: 16px; font-weight: 700; }
-.latest-sections a { display: inline-flex; align-items: center; min-block-size: 44px; padding: 6px 18px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); color: var(--deep-green); font-size: 16px; font-weight: 700; transition: background 180ms ease, border-color 180ms ease, color 180ms ease; }
+
 
 /* Editorial sections and cards */
 .section { padding-block: 85px; }
@@ -491,7 +489,6 @@ button, a { transition: color 180ms ease, background-color 180ms ease, border-co
   .latest-feature:hover { box-shadow: 0 24px 60px rgb(18 60 47 / 14%); transform: translateY(-2px); }
   .latest-feature:hover .latest-feature-image img, .latest-item:hover .latest-thumb img { transform: scale(1.04); }
   .latest-feature h3 a:hover, .latest-item h3 a:hover { color: var(--green); }
-  .latest-sections a:hover { border-color: var(--green); background: var(--green); color: white; }
   .article-tools button:hover, .filter-tabs a:not(.active):not([aria-current='page']):hover, .pagination a:not(.active):not([aria-current='page']):hover { background: #EAF1E6; border-color: var(--green); color: var(--green); }
   .site-footer a:hover, .feature-section a:hover, .hero a:hover { color: #F6DFAD; text-decoration: underline; }
   .photo-credit a:hover, .breadcrumbs a:hover, .article-content a:hover, .policy-content a:hover { text-decoration-thickness: 2px; }

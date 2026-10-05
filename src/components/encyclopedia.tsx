@@ -68,7 +68,7 @@ function ArticleDate({ value, locale }: { value?: string; locale: Locale }) {
   return <time dateTime={date.toISOString()}>{new Intl.DateTimeFormat(locale === 'ar' ? 'ar' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Riyadh' }).format(date)}</time>;
 }
 
-/** Homepage "latest articles": one featured story and a ranked list, then quick links to every section. */
+/** Homepage "latest articles": one featured story and a ranked list (sections are only used for labels). */
 export function LatestArticles({ entries, sections, locale }: { entries: Entry[]; sections: readonly NavigationItem[]; locale: Locale }) {
   const ar = locale === 'ar';
   const [featured, ...rest] = entries;
@@ -88,7 +88,6 @@ export function LatestArticles({ entries, sections, locale }: { entries: Entry[]
         <div className="latest-item-body">{meta(entry)}<h3><Link href={entryPath(entry, locale)}>{entry.title[locale]}</Link></h3><p>{entry.summary[locale]}</p><PhotoCredit image={entry.image} locale={locale} credit={entry.imageCredit} /></div>
       </article></li>)}</ol>
     </div>
-    {sections.length > 0 && <nav id="explore" className="latest-sections" aria-label={ar ? 'أقسام الموسوعة' : 'Encyclopedia sections'}><span>{ar ? 'تصفح حسب القسم' : 'Browse by section'}</span>{sections.map(item => <Link key={item.path} href={`/${locale}/${item.path}`}>{item[locale]}</Link>)}</nav>}
   </section>;
 }
 
