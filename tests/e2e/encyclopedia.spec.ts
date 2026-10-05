@@ -194,6 +194,26 @@ test('region navigation, pagination and required public credits', async ({ page 
   await expect(page.getByText('S0lL0 TRAVELER', { exact: true })).toBeVisible();
 });
 
+test('article infobox sits in its own column at the inline end, above the article on smaller screens', async ({ page }) => {
+  const boxes = async () => Promise.all(['.article-aside', '.article-main', '.article-infobox'].map(selector => page.locator(selector).boundingBox()));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/ar/people/king-abdulaziz');
+  await expect(page.locator('.article-infobox h2')).toHaveText('لمحة سريعة');
+  let [toc, main, info] = await boxes();
+  expect(info!.x + info!.width).toBeLessThanOrEqual(main!.x + 1);
+  expect(main!.x + main!.width).toBeLessThanOrEqual(toc!.x + 1);
+  await page.goto('/en/people/king-abdulaziz');
+  [toc, main, info] = await boxes();
+  expect(info!.x).toBeGreaterThanOrEqual(main!.x + main!.width - 1);
+  expect(toc!.x + toc!.width).toBeLessThanOrEqual(main!.x + 1);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/ar/people/king-abdulaziz');
+  [toc, main, info] = await boxes();
+  expect(info!.y).toBeGreaterThan(toc!.y);
+  expect(main!.y).toBeGreaterThan(info!.y);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
 test('header dropdown opens on hover or toggle, closes on leave, Escape and navigation, and never stays stuck', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/ar');
