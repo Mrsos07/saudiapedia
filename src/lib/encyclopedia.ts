@@ -81,6 +81,14 @@ export function matchesSection(entry: Entry, section: string): boolean {
   return entry.section === section;
 }
 
+/** Fixed homepage «شخصيات» cards (operator decision 2026-10-05): the seven kings, then the Crown Prince.
+ * Newly published people never join automatically; edit this list to change the homepage. */
+export const homepageFigures = ['king-abdulaziz', 'king-saud', 'king-faisal', 'king-khalid', 'king-fahd', 'king-abdullah', 'king-salman', 'mohammed-bin-salman'] as const;
+
+export function homepageFigureEntries(items: Entry[]): Entry[] {
+  return homepageFigures.flatMap(slug => items.filter(item => item.section === 'people' && item.slug === slug).slice(0, 1));
+}
+
 /** Newest first by CMS publication date (then last update); undated seed previews keep their order after dated entries. */
 export function latestEntries(items: Entry[], count: number): Entry[] {
   const time = (value?: string) => (value ? Date.parse(value) : Number.NaN);

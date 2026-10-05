@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   entries, entryPath, isLocale, localize, normalizeSearch, searchEntries, matchesSection,
-  resolveSectionLabel, seedSectionLabels, saudiStateHistory, administrativeRegions, latestEntries,
+  resolveSectionLabel, seedSectionLabels, saudiStateHistory, administrativeRegions, latestEntries, homepageFigureEntries, homepageFigures,
   type Entry, type Localized,
 } from '../../src/lib/encyclopedia';
 import { validHTTPURL } from '../../src/collections/access';
@@ -22,6 +22,15 @@ test('leaders and biographies share one navigation entry and localized section l
     assert.equal(resolveSectionLabel('people', locale, { ar: 'الشخصيات', en: 'People' }), locale === 'ar' ? 'الشخصيات' : 'People', 'the CMS name wins');
     assert.equal(resolveSectionLabel('custom-section', locale, { ar: 'قسم مخصص', en: 'Custom section' }), locale === 'ar' ? 'قسم مخصص' : 'Custom section');
   }
+});
+
+test('homepage figures are a fixed list: seven kings then the Crown Prince; new people never join automatically', () => {
+  const person = (slug: string, kind: 'ruler' | 'notable' = 'notable', section = 'people') => ({ slug, kind, section }) as unknown as Entry;
+  const items = [person('imam-faisal-bin-turki', 'ruler'), person('mohammed-bin-salman'), person('king-salman', 'ruler'), person('king-abdulaziz', 'ruler'),
+    person('talal-maddah'), person('new-ruler', 'ruler'), person('king-saud', 'ruler', 'history')];
+  assert.deepEqual(homepageFigureEntries(items).map(item => item.slug), ['king-abdulaziz', 'king-salman', 'mohammed-bin-salman']);
+  assert.equal(homepageFigures.length, 8);
+  assert.deepEqual(homepageFigureEntries(entries).map(item => item.slug), entries.filter(entry => entry.kind === 'ruler').map(entry => entry.slug), 'seed kings keep their order');
 });
 
 test('latest articles are newest first by publication, then update; undated previews follow in order', () => {
