@@ -194,6 +194,33 @@ test('region navigation, pagination and required public credits', async ({ page 
   await expect(page.getByText('S0lL0 TRAVELER', { exact: true })).toBeVisible();
 });
 
+test('header dropdown opens on hover or toggle, closes on leave, Escape and navigation, and never stays stuck', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/ar');
+  const item = page.locator('.desktop-nav .nav-item').first();
+  const submenu = item.locator('.nav-submenu');
+  const toggle = item.locator('.nav-toggle');
+  await expect(submenu).toBeHidden();
+  await item.hover();
+  await expect(submenu).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await page.mouse.move(5, 700);
+  await expect(submenu).toBeHidden();
+  await toggle.click();
+  await expect(submenu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(submenu).toBeHidden();
+  await expect(toggle).toBeFocused();
+  await toggle.click();
+  await page.mouse.click(5, 700);
+  await expect(submenu).toBeHidden();
+  await item.hover();
+  await submenu.locator('a').nth(1).click();
+  await expect(page).toHaveURL(/\/ar\/notable-figures\?category=/);
+  await expect(page.locator('.desktop-nav .nav-submenu:visible')).toHaveCount(0);
+  await expect(page.locator('.desktop-nav .nav-item.open')).toHaveCount(0);
+});
+
 test('homepage latest articles: featured story, ranked list and section links replace the old section strips', async ({ page }) => {
   await page.goto('/ar');
   const latest = page.locator('#latest');

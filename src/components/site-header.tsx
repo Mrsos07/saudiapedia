@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { Locale } from '@/lib/encyclopedia';
 import { brand, navigationLabel, type NavigationItem } from '@/lib/site';
 
@@ -12,6 +12,22 @@ const subsectionHref = (locale: Locale, path: string, label: string) => `/${loca
 export function SiteHeader({ locale, navigation }: { locale: Locale; navigation: readonly NavigationItem[] }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  // The open dropdown remembers the page it was opened on, so any navigation closes it.
+  const [opened, setOpened] = useState<{ path: string; page: string } | null>(null);
+  const menu = opened?.page === pathname ? opened.path : null;
+  const navRef = useRef<HTMLElement>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const openMenu = (path: string) => { clearTimeout(closeTimer.current); setOpened({ path, page: pathname }); };
+  const closeMenu = () => { clearTimeout(closeTimer.current); setOpened(null); };
+  const scheduleClose = () => { clearTimeout(closeTimer.current); closeTimer.current = setTimeout(() => setOpened(null), 180); };
+  // Close on any press outside the header navigation.
+  useEffect(() => {
+    if (!menu) return;
+    const outside = (event: PointerEvent) => { if (!navRef.current?.contains(event.target as Node)) closeMenu(); };
+    document.addEventListener('pointerdown', outside);
+    return () => document.removeEventListener('pointerdown', outside);
+  }, [menu]);
+  useEffect(() => () => clearTimeout(closeTimer.current), []);
   const other = locale === 'ar' ? 'en' : 'ar';
   const otherPath = pathname.replace(/^\/(ar|en)(?=\/|$)/, `/${other}`);
   return <>
@@ -21,12 +37,21 @@ export function SiteHeader({ locale, navigation }: { locale: Locale; navigation:
           <Image src="/brand/saudi-map-logo.svg" alt="" width={61} height={52} priority />
           <span><strong>{locale === 'ar' ? 'موسوعة السعودية' : 'Saudi Encyclopedia'}</strong><small>saudiknowledge.com</small></span>
         </Link>
-        <nav className="desktop-nav" aria-label={locale === 'ar' ? 'الأقسام الرئيسية' : 'Main navigation'}>
+        <nav ref={navRef} className="desktop-nav" aria-label={locale === 'ar' ? 'الأقسام الرئيسية' : 'Main navigation'}>
           {navigation.map(item => {
-            const link = <Link href={`/${locale}/${item.path}`} title={item[locale]} aria-current={(pathname.split('/')[2] === item.path || (item.path === 'notable-figures' && ['people', 'rulers'].includes(pathname.split('/')[2]))) ? 'page' : undefined}>{navigationLabel(item, locale)}</Link>;
-            return item.subsections?.length
-              ? <div key={item.path} className="nav-item">{link}<ul className="nav-submenu">{item.subsections.map(label => <li key={label}><Link href={subsectionHref(locale, item.path, label)}>{label}</Link></li>)}</ul></div>
-              : <Fragment key={item.path}>{link}</Fragment>;
+            const link = <Link href={`/${locale}/${item.path}`} title={item[locale]} onClick={closeMenu} aria-current={(pathname.split('/')[2] === item.path || (item.path === 'notable-figures' && ['people', 'rulers'].includes(pathname.split('/')[2]))) ? 'page' : undefined}>{navigationLabel(item, locale)}</Link>;
+            if (!item.subsections?.length) return <Fragment key={item.path}>{link}</Fragment>;
+            const expanded = menu === item.path;
+            const id = `submenu-${item.path}`;
+            // One dropdown at a time: hover opens it (with a short close delay), the chevron toggles it for touch/keyboard.
+            return <div key={item.path} className={`nav-item${expanded ? ' open' : ''}`}
+              onMouseEnter={() => openMenu(item.path)} onMouseLeave={scheduleClose}
+              onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeMenu(); }}
+              onKeyDown={event => { if (event.key === 'Escape' && expanded) { closeMenu(); (event.currentTarget.querySelector('.nav-toggle') as HTMLElement | null)?.focus(); } }}>
+              {link}
+              <button type="button" className="nav-toggle" aria-expanded={expanded} aria-controls={id} aria-label={`${locale === 'ar' ? 'الأقسام الفرعية:' : 'Subsections:'} ${item[locale]}`} onClick={() => (expanded ? closeMenu() : openMenu(item.path))}><span aria-hidden="true" /></button>
+              <ul id={id} className="nav-submenu" hidden={!expanded}>{item.subsections.map(label => <li key={label}><Link href={subsectionHref(locale, item.path, label)} onClick={closeMenu}>{label}</Link></li>)}</ul>
+            </div>;
           })}
         </nav>
         <div className="header-actions">
