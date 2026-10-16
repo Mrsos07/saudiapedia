@@ -1,7 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
-import { effectiveMethod, invalidatesPublicContent, PUBLIC_CONTENT_TTL_SECONDS } from '../../src/lib/public-cache';
+import { effectiveMethod, invalidatePublicContent, invalidatesPublicContent, publicCache, PUBLIC_CONTENT_TTL_SECONDS } from '../../src/lib/public-cache';
+
+test('the public cache has no 2 MB limit, shares one read between concurrent misses and freezes values', async () => {
+  let reads = 0;
+  const big = { entries: Array.from({ length: 3000 }, (_, index) => ({ index, body: 'x'.repeat(1000) })) }; // ~3 MB
+  const cached = publicCache(async () => { reads += 1; await new Promise(resolve => setTimeout(resolve, 10)); return big; }, `test-big-${Math.random()}`);
+  const [a, b, c] = await Promise.all([cached(), cached(), cached()]);
+  assert.equal(reads, 1, 'concurrent misses share one database read');
+  assert.equal(a, b); assert.equal(b, c);
+  assert.equal(await cached(), a);
+  assert.equal(reads, 1, 'served from memory afterwards');
+  assert.ok(Object.isFrozen(a) && Object.isFrozen(a.entries[0]), 'shared values cannot be mutated by a request');
+});
+
+test('invalidation forces a fresh read; expiry serves the last value while refreshing; failures are not cached', async () => {
+  let version = 0;
+  let fail = false;
+  const cached = publicCache(async () => { if (fail) throw new Error('database down'); version += 1; return { version }; }, `test-life-${Math.random()}`, 0.05);
+  assert.equal((await cached()).version, 1);
+  invalidatePublicContent();
+  assert.equal((await cached()).version, 2, 'a write is visible on the next request');
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal((await cached()).version, 2, 'stale value served immediately after the TTL');
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal((await cached()).version, 3, 'background refresh replaced it');
+  invalidatePublicContent();
+  fail = true;
+  await assert.rejects(cached(), /database down/);
+  fail = false;
+  assert.equal((await cached()).version, 4, 'the failure was not cached');
+});
 
 test('only accepted REST writes to public content collections expire the shared cache', () => {
   for (const collection of ['articles', 'media', 'categories', 'sections', 'authors', 'sources']) {
