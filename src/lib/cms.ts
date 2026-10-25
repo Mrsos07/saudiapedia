@@ -1,5 +1,5 @@
 import type { Payload } from 'payload';
-import type { ArticleSEO, Entry, ImageCredit } from './encyclopedia';
+import { CONTEXTUAL_IMAGE, type ArticleSEO, type Entry, type ImageCredit } from './encyclopedia';
 import { decodePublicArticle, groupPublicArticles, matchingPublicPair, type PublicArticle } from '../collections/public-articles';
 import { publicCache } from './public-cache';
 
@@ -83,7 +83,7 @@ export function mergePair(ar: PublicArticle, en: PublicArticle): Entry | null {
     period: ar.period || undefined,
     kind: ar.kind || undefined,
     featured: Boolean(ar.featured && en.featured),
-    image: image || '/images/diriyah.jpg',
+    image: image || CONTEXTUAL_IMAGE,
     imageCredit: credit,
     seo: { ar: articleSEO(ar), en: articleSEO(en) },
     imageAlt: image ? localized(ar.imageAlt!, en.imageAlt!) : localized(

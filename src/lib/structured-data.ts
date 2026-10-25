@@ -1,4 +1,5 @@
 import type { Entry, Locale } from './encyclopedia';
+import { articleImage } from './article-metadata';
 import { brand, intro, siteUrl } from './site';
 
 type Node = Record<string, unknown>;
@@ -49,11 +50,12 @@ export function collectionPage(locale: Locale, name: string, description: string
 export function article(entry: Entry, locale: Locale, url: string): Node {
   const subject = entry.kind ? { '@type': 'Person', name: entry.title[locale] }
     : entry.section === 'regions' ? { '@type': 'Place', name: entry.title[locale] } : undefined;
+  const image = articleImage(entry, locale);
   return {
     '@type': 'Article', '@id': `${url}#article`, mainEntityOfPage: url, url,
     headline: entry.title[locale].slice(0, 110), description: entry.seo?.[locale]?.seoDescription || entry.summary[locale],
     inLanguage: locale, articleSection: entry.category[locale],
-    image: [{ '@type': 'ImageObject', url: absolute(entry.image), caption: entry.imageAlt[locale] }],
+    image: [{ '@type': 'ImageObject', url: absolute(image.url), caption: image.alt, ...(image.width ? { width: image.width, height: image.height } : {}) }],
     ...(entry.datePublished ? { datePublished: entry.datePublished } : {}),
     ...(entry.dateModified ? { dateModified: entry.dateModified } : {}),
     author: { '@id': organizationID }, publisher: { '@id': organizationID },

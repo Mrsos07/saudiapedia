@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
-import { entryPath, type Entry, type Locale } from './encyclopedia';
-import { pageMetadata, siteUrl } from './site';
+import { CONTEXTUAL_IMAGE, entryPath, type Entry, type Locale } from './encyclopedia';
+import { pageMetadata, siteUrl, socialImage } from './site';
 
 /** Editorial canonical overrides are absolute, public URLs, never token-bearing URLs. */
 export function safeCanonicalURL(value: unknown): string | undefined {
@@ -34,6 +34,13 @@ export function entryAlternates(entry: Entry): Partial<Record<Locale | 'x-defaul
   return languages;
 }
 
+/** Image for social cards and JSON-LD. The contextual Diriyah photo does not depict the article,
+ * so articles without their own image share the site's branded card instead. */
+export function articleImage(entry: Entry, locale: Locale): { url: string; alt: string; width?: number; height?: number } {
+  if (entry.image === CONTEXTUAL_IMAGE) return { url: socialImage.url, width: socialImage.width, height: socialImage.height, alt: socialImage.alt[locale] };
+  return { url: entry.image, alt: entry.imageAlt[locale] };
+}
+
 /** Locale overrides do not change routes, hreflang, or the site-wide launch gate. */
 export function articleMetadata(entry: Entry, locale: Locale): Metadata {
   const seo = entry.seo?.[locale];
@@ -42,7 +49,7 @@ export function articleMetadata(entry: Entry, locale: Locale): Metadata {
     seo?.seoDescription?.trim() || entry.summary[locale],
     `/${entry.section}/${entry.slug}`, entry.status !== 'published' || seo?.noIndex === true,
   );
-  const images = [{ url: entry.image, alt: entry.imageAlt[locale] }];
+  const images = [articleImage(entry, locale)];
   metadata.openGraph = { ...metadata.openGraph, type: 'article', images };
   metadata.twitter = { ...metadata.twitter, images };
   const canonical = safeCanonicalURL(seo?.canonicalURL);

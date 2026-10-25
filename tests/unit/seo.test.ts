@@ -3,9 +3,10 @@ import test from 'node:test';
 import { entryAlternates, indexableEntry } from '../../src/lib/article-metadata';
 import { mergePair } from '../../src/lib/cms';
 import { decodePublicArticle } from '../../src/collections/public-articles';
-import { entries, type Entry } from '../../src/lib/encyclopedia';
-import { languageAlternates, siteUrl } from '../../src/lib/site';
+import { CONTEXTUAL_IMAGE, entries, type Entry } from '../../src/lib/encyclopedia';
+import { languageAlternates, siteUrl, socialImage } from '../../src/lib/site';
 import { article, breadcrumbs, collectionPage, organization, serializeGraph, website } from '../../src/lib/structured-data';
+import { llmsText } from '../../src/lib/llms';
 
 const king: Entry = { ...entries.find(entry => entry.slug === 'king-fahd')!, status: 'published', seo: { ar: {}, en: {} }, datePublished: '2026-09-15T10:00:00.000Z', dateModified: '2026-09-27T12:00:00.000Z' };
 
@@ -27,6 +28,61 @@ test('article schema carries the Google Article fields the CMS can support truth
   assert.equal('datePublished' in undated || 'dateModified' in undated, false, 'dates are omitted, never invented');
   const region = entries.find(entry => entry.section === 'regions')!;
   assert.deepEqual(article(region, 'en', url).about, { '@type': 'Place', name: region.title.en });
+  const imageless = article({ ...king, image: CONTEXTUAL_IMAGE }, 'ar', url);
+  assert.deepEqual(imageless.image, [{ '@type': 'ImageObject', url: `${siteUrl}${socialImage.url}`, caption: socialImage.alt.ar, width: 1200, height: 630 }],
+    'articles without their own image never present the contextual Diriyah photo as theirs');
+});
+
+test('robots allow released media images while keeping the rest of the API, admin and search closed', async () => {
+  const previous = { indexable: process.env.SITE_INDEXABLE, url: process.env.DATABASE_URL, secret: process.env.PAYLOAD_SECRET };
+  const { default: robots } = await import('../../src/app/robots');
+  try {
+    Object.assign(process.env, { SITE_INDEXABLE: 'true', DATABASE_URL: 'postgres://u:p@db.example/x', PAYLOAD_SECRET: 'x'.repeat(32) });
+    const open = robots() as { rules: { allow: string[]; disallow: string[] }; sitemap: string };
+    assert.deepEqual(open.rules.allow, ['/', '/api/media/']);
+    assert.deepEqual(open.rules.disallow, ['/admin', '/api', '/ar/search', '/en/search']);
+    process.env.SITE_INDEXABLE = 'false';
+    assert.deepEqual((robots() as { rules: unknown }).rules, { userAgent: '*', disallow: '/' }, 'the launch gate still closes everything');
+  } finally {
+    for (const [key, name] of [['indexable', 'SITE_INDEXABLE'], ['url', 'DATABASE_URL'], ['secret', 'PAYLOAD_SECRET']] as const) {
+      if (previous[key] === undefined) delete process.env[name]; else process.env[name] = previous[key];
+    }
+  }
+});
+
+test('llms.txt lists only indexable translations, grouped by public section, as clean Markdown', () => {
+  const published = entries.map(entry => ({ ...entry, status: 'published' as const, seo: { ar: {}, en: {} } }));
+  const hidden = published.find(entry => entry.slug === 'king-saud')!;
+  hidden.seo = { ar: { noIndex: true }, en: { noIndex: true } };
+  const tricky = published.find(entry => entry.slug === 'king-fahd')!;
+  tricky.title = { ...tricky.title, en: 'King [Fahd]\nbin Abdulaziz' };
+  const text = llmsText(published, [
+    { slug: 'history', name: { ar: 'التاريخ', en: 'History' } },
+    { slug: 'people', name: { ar: 'شخصيات', en: 'People' } },
+    { slug: 'empty', name: { ar: 'فارغ', en: 'Empty' } },
+  ]);
+  assert.match(text, /^# Encyclopedia of Saudi Arabia \| موسوعة المملكة العربية السعودية\n\n> /);
+  assert.match(text, /\n## History \| التاريخ\n/);
+  assert.match(text, /\n## People \| شخصيات\n\n- \[People \/ شخصيات\]\(https?:\/\/[^)]+\/en\/notable-figures\): section index\n/);
+  assert.ok(text.includes(`(${siteUrl}/ar/people/king-abdulaziz)`) && text.includes(`(${siteUrl}/en/people/king-abdulaziz)`));
+  assert.doesNotMatch(text, /king-saud\)/, 'noindex articles are not listed');
+  assert.doesNotMatch(text, /## Empty/, 'sections without indexable articles are omitted');
+  assert.ok(text.includes('[King Fahd bin Abdulaziz]('), 'titles cannot break the Markdown links or lines');
+  assert.ok(text.split('\n').every(line => line.length < 800));
+});
+
+test('the root permanently redirects to the Arabic edition and llms.txt follows the indexing gate', async () => {
+  const { default: config } = await import('../../next.config.mjs');
+  const redirects = await (config as { redirects: () => Promise<{ source: string; destination: string; statusCode?: number }[]> }).redirects();
+  assert.deepEqual(redirects.find(rule => rule.source === '/'), { source: '/', destination: '/ar', statusCode: 301 });
+  const previous = process.env.SITE_INDEXABLE;
+  try {
+    process.env.SITE_INDEXABLE = 'false';
+    const { GET } = await import('../../src/app/llms.txt/route');
+    assert.equal((await GET()).status, 404);
+  } finally {
+    if (previous === undefined) delete process.env.SITE_INDEXABLE; else process.env.SITE_INDEXABLE = previous;
+  }
 });
 
 test('site-level schema identifies the organization, bilingual website search and breadcrumbs', () => {

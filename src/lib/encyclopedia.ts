@@ -81,6 +81,9 @@ export function matchesSection(entry: Entry, section: string): boolean {
   return entry.section === section;
 }
 
+/** Contextual photograph shown on pages of CMS articles that have no released image of their own. */
+export const CONTEXTUAL_IMAGE = '/images/diriyah.jpg';
+
 /** Fixed homepage «شخصيات» cards (operator decision 2026-10-05): the seven kings, then the Crown Prince.
  * Newly published people never join automatically; edit this list to change the homepage. */
 export const homepageFigures = ['king-abdulaziz', 'king-saud', 'king-faisal', 'king-khalid', 'king-fahd', 'king-abdullah', 'king-salman', 'mohammed-bin-salman'] as const;

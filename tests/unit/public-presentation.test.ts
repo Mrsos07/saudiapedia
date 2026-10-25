@@ -9,7 +9,7 @@ import { mediaImageLoader } from '../../src/lib/media-image';
 import { decodePublicArticle } from '../../src/collections/public-articles';
 import { readCMSEntries, type CMSReader } from '../../src/lib/cms';
 import { articleMetadata, safeCanonicalURL } from '../../src/lib/article-metadata';
-import { brand, pageMetadata, siteUrl } from '../../src/lib/site';
+import { brand, pageMetadata, siteUrl, socialImage } from '../../src/lib/site';
 import type { Locale } from '../../src/lib/encyclopedia';
 
 const media = {
@@ -42,7 +42,8 @@ test('optional SEO and credits preserve legacy public entries and static fallbac
   assert.equal(legacy.image, '/images/diriyah.jpg');
   for (const locale of ['ar', 'en'] as const) {
     const base = pageMetadata(locale, legacy.title[locale], legacy.summary[locale], '/people/test-person', false);
-    const images: { url: string; alt: string }[] = [{ url: legacy.image, alt: legacy.imageAlt[locale] }];
+    // No own image: social cards use the branded card, not the contextual Diriyah photo.
+    const images = [{ url: socialImage.url, width: socialImage.width, height: socialImage.height, alt: socialImage.alt[locale] }];
     assert.deepEqual(articleMetadata(legacy, locale), { ...base,
       openGraph: { ...base.openGraph, type: 'article', images }, twitter: { ...base.twitter, images },
     });
@@ -65,7 +66,8 @@ test('article social metadata uses its public image and translated alt, never pr
     const result = await entry({ image: { ...media, published }, imageAlt: 'وصف الصورة' }, { image: { ...media, published }, imageAlt: 'Image description' });
     for (const locale of ['ar', 'en'] as const) {
       const metadata = articleMetadata(result, locale);
-      const expected = [{ url: result.image, alt: result.imageAlt[locale] }];
+      const expected = published ? [{ url: result.image, alt: result.imageAlt[locale] }]
+        : [{ url: socialImage.url, width: socialImage.width, height: socialImage.height, alt: socialImage.alt[locale] }];
       assert.deepEqual(metadata.openGraph?.images, expected);
       assert.deepEqual(metadata.twitter?.images, expected);
       assert.ok(metadata.openGraph && 'type' in metadata.openGraph && metadata.openGraph.type === 'article');

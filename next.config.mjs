@@ -8,7 +8,11 @@ const config = {
     localPatterns: [{ pathname: '/images/**', search: '' }, { pathname: '/brand/**', search: '' }],
   },
   async redirects() {
-    return ['people', 'rulers'].map(section => ({ source: `/:locale(ar|en)/${section}`, destination: '/:locale/notable-figures', permanent: true }));
+    return [
+      // The root always opens the Arabic edition (x-default); a permanent redirect lets search engines consolidate it.
+      { source: '/', destination: '/ar', statusCode: 301 },
+      ...['people', 'rulers'].map(section => ({ source: `/:locale(ar|en)/${section}`, destination: '/:locale/notable-figures', permanent: true })),
+    ];
   },
   async headers() {
     return [

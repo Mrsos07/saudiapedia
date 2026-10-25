@@ -214,6 +214,13 @@ test('article infobox sits in its own column at the inline end, above the articl
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+test('root redirects permanently (301) to /ar; llms.txt stays closed while the site is not indexable', async ({ request }) => {
+  const root = await request.get('/', { maxRedirects: 0 });
+  expect(root.status()).toBe(301);
+  expect(new URL(root.headers().location, 'http://localhost:3100').pathname).toBe('/ar');
+  expect((await request.get('/llms.txt')).status()).toBe(404);
+});
+
 test('header dropdown opens on hover or toggle, closes on leave, Escape and navigation, and never stays stuck', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/ar');
