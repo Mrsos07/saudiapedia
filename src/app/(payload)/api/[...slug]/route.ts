@@ -1,6 +1,6 @@
 import { cmsConfigured } from '../../../../lib/cms';
 import { boundRequestBody, checkMutationOrigin, HTTPRequestError } from '../../../../lib/http-security';
-import { effectiveMethod, invalidatePublicContent, invalidatesPublicContent } from '../../../../lib/public-cache';
+import { invalidateIfPublicContentChanged } from '../../../../lib/public-cache';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -37,7 +37,9 @@ function handler(method: Method) {
         import('@payloadcms/next/routes'), import('../../../../payload.config'),
       ]);
       const response = await routes[`REST_${method}`](config)(request, context);
-      if (invalidatesPublicContent(effectiveMethod(method, request), slug?.[0], response.status)) invalidatePublicContent();
+      // Payload's REST request is this Request object (createPayloadRequest assigns onto it); collection
+      // change hooks mark it only when a public document was written. Payload has committed by now.
+      invalidateIfPublicContentChanged(request);
       if (response.status >= 500) return unavailable();
       for (const [key, value] of Object.entries(responseHeaders)) response.headers.set(key, value);
       return response;

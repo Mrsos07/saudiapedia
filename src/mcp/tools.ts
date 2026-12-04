@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { commitTransaction, createLocalReq, initTransaction, killTransaction, type Payload, type PayloadRequest, type Where } from 'payload';
 import { canReview, validHTTPURL } from '../collections/access';
 import { completeBodyRow } from '../collections/Articles';
-import { bodyRoles, entityTypes, siteTypes } from '../collections/structure-relations';
-import { invalidatePublicContent } from '../lib/public-cache';
+import { bodyRoles, entityTypes, pageTypes, siteTypes } from '../collections/structure-relations';
+import { invalidateIfPublicContentChanged } from '../lib/public-cache';
 import { linkRoutes, paragraphsToLexical, richNodesToParagraphs } from '../lib/rich-text-authoring';
 import { sanitizeRichText } from '../lib/rich-text';
 import { InputError, ROUTE, s, SLUG, type Infer, type JSONSchema, type Schema } from './schema';
@@ -16,7 +16,7 @@ export type ToolAnnotations = { title: string; readOnlyHint: boolean; destructiv
 export type Tool = { name: string; description: string; annotations: ToolAnnotations; write: boolean; input: Schema<unknown>; run: (input: never, context: ToolContext) => Promise<Record<string, unknown>> };
 
 const locales: Locale[] = ['ar', 'en'];
-const ARTICLE_FIELDS = ['title', 'summary', 'category', 'categoryRef', 'period', 'kind', 'section', 'slug', 'translationKey', 'locale', 'entityType', 'siteType', 'parent', 'related', 'facts', 'body', 'sources', 'image', 'imageAlt', 'seoTitle', 'seoDescription', 'canonicalURL', 'noIndex', 'reviewStatus', '_status', 'updatedAt', 'createdAt'];
+const ARTICLE_FIELDS = ['title', 'summary', 'category', 'categoryRef', 'period', 'kind', 'section', 'slug', 'translationKey', 'locale', 'entityType', 'siteType', 'pageType', 'isSectionHome', 'parent', 'related', 'facts', 'body', 'sources', 'image', 'imageAlt', 'seoTitle', 'seoDescription', 'canonicalURL', 'noIndex', 'reviewStatus', '_status', 'updatedAt', 'createdAt'];
 const select = Object.fromEntries(ARTICLE_FIELDS.map(field => [field, true]));
 
 /** An editorial failure the agent can act on (never an internal stack trace). */
@@ -39,8 +39,10 @@ const source = s.object({ url: s.string({ max: 2000, format: 'uri' }), title: s.
 const sharedFields = {
   section: s.string({ max: 80, pattern: SLUG }), slug: s.string({ max: 120, pattern: SLUG }),
   entityType: s.enum(entityTypes), siteType: s.enum(siteTypes, 'Only for entityType "site".'), period: s.string({ max: 60 }), kind: s.enum(['ruler', 'notable'] as const, 'People only.'),
-  parent: s.string({ max: 200, pattern: /^(?:[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*|none)$/, description: 'Route of the parent article, or "none" to clear.' }),
-  related: s.array(route, 20, 'Routes of related articles (replaces the list).'),
+  pageType: s.enum(pageTypes, 'Main page in the section, or child page under a main page.'),
+  isSectionHome: s.boolean('Make this main page the section landing page. One per section and language.'),
+  parent: s.string({ max: 200, pattern: /^(?:[a-z0-9]+(?:-[a-z0-9]+)*\/[a-z0-9]+(?:-[a-z0-9]+)*|none)$/, description: 'Route of the parent main page for a child page, or "none" to clear.' }),
+  related: s.array(route, 20, 'Routes of related pages (replaces the list).'),
   sources: s.array(source, 40, 'Citations in [n] order; replaces the list.', 1),
   noIndex: s.boolean('Exclude this article from search engines.'),
   image: s.integer(0, 2147483647, 'ID of an existing media asset (see search_media), shared by both translations; 0 removes the image. Uploading files is done in the admin panel.'),
@@ -62,6 +64,7 @@ function view(doc: Doc) {
   return {
     id: doc.id, locale: doc.locale, title: doc.title, summary: doc.summary, category: doc.category, period: doc.period ?? null, kind: doc.kind ?? null,
     route: `${doc.section}/${doc.slug}`, translationKey: doc.translationKey, entityType: doc.entityType ?? null, siteType: doc.siteType ?? null,
+    pageType: doc.pageType ?? 'main', isSectionHome: doc.isSectionHome === true,
     parent: routeOf(doc.parent), related: Array.isArray(doc.related) ? doc.related.map(routeOf).filter(Boolean) : [],
     facts: Array.isArray(doc.facts) ? doc.facts.map(row => ({ label: (row as Doc).label, value: (row as Doc).value })) : [],
     body: Array.isArray(doc.body) ? doc.body.map(row => ({ heading: (row as Doc).heading, role: (row as Doc).role ?? null, paragraphs: paragraphsOf(row as Doc) })) : [],
@@ -118,9 +121,13 @@ async function inTransaction<T>(context: ToolContext, work: (req: PayloadRequest
   try {
     const result = await work(req);
     if (started) await commitTransaction(req);
+    // Article/media change hooks marked req only if a public document was written; drafts that were never public do not reload the site.
+    invalidateIfPublicContentChanged(req);
     return result;
   } catch (error) {
     if (started) await killTransaction(req);
+    // Without a transaction, writes before the failure are already committed.
+    else invalidateIfPublicContentChanged(req);
     throw error;
   }
 }
@@ -153,6 +160,7 @@ async function structureData(context: ToolContext, input: SharedInput, locale: L
   return {
     ...(input.section !== undefined ? { section: input.section } : {}), ...(input.slug !== undefined ? { slug: input.slug } : {}),
     ...(input.entityType !== undefined ? { entityType: input.entityType } : {}), ...(input.siteType !== undefined ? { siteType: input.siteType } : {}),
+    ...(input.pageType !== undefined ? { pageType: input.pageType } : {}), ...(input.isSectionHome !== undefined ? { isSectionHome: input.isSectionHome } : {}),
     ...(input.period !== undefined ? { period: input.period } : {}), ...(input.kind !== undefined ? { kind: input.kind } : {}), ...(input.noIndex !== undefined ? { noIndex: input.noIndex } : {}),
     ...(input.parent !== undefined ? { parent: input.parent === 'none' ? null : routes.get(input.parent)![locale] } : {}),
     ...(input.related !== undefined ? { related: input.related.map(value => routes.get(value)![locale]) } : {}),
@@ -307,8 +315,7 @@ export const tools: Tool[] = [
     run: async (input, { payload, user }) => {
       const { docs } = await payload.find({ collection: 'categories', user, overrideAccess: false, where: { and: [{ section: { equals: input.section } }, { or: [{ nameAr: { equals: input.nameAr } }, { nameEn: { equals: input.nameEn } }] }] }, limit: 1, depth: 0 });
       if (docs.length) throw new ToolError(`Section "${input.section}" already has this subsection (id ${String((docs[0] as Doc).id)}).`);
-      const doc = await payload.create({ collection: 'categories', user, overrideAccess: false, data: { section: input.section, nameAr: input.nameAr, nameEn: input.nameEn } as never, depth: 0 }).catch(unwrap) as Doc;
-      invalidatePublicContent();
+      const doc = await inTransaction({ payload, user }, req => payload.create({ collection: 'categories', user, overrideAccess: false, req, data: { section: input.section, nameAr: input.nameAr, nameEn: input.nameEn } as never, depth: 0 }).catch(unwrap)) as Doc;
       return { id: doc.id, section: input.section, nameAr: input.nameAr, nameEn: input.nameEn };
     },
   }),
@@ -374,7 +381,7 @@ export const tools: Tool[] = [
         }
         if (!Object.keys(result).length) throw new ToolError('Nothing to update.');
         return { translationKey: input.translationKey, updated: result };
-      }).then(output => { invalidatePublicContent(); return output; });
+      });
     },
   }),
   tool({
@@ -390,7 +397,7 @@ export const tools: Tool[] = [
         out[locale] = { status: doc._status, reviewStatus: doc.reviewStatus, updatedAt: doc.updatedAt };
       }
       return { translationKey: input.translationKey, updated: out };
-    }).then(output => { invalidatePublicContent(); return output; }),
+    }),
   }),
   tool({
     name: 'publish_article', description: 'Approves and publishes both translations after the publication checklist passes. Requires a reviewer or administrator account, confirm=true and the current updatedAt values. Publishing makes the article public and indexable.',
@@ -410,7 +417,6 @@ export const tools: Tool[] = [
         }
         return out;
       });
-      invalidatePublicContent();
       return { published: true, translationKey: input.translationKey, updated: output, warnings: check.warnings };
     },
   }),
@@ -429,7 +435,6 @@ export const tools: Tool[] = [
         }
         return out;
       });
-      invalidatePublicContent();
       return { unpublished: true, translationKey: input.translationKey, updated: output };
     },
   }),

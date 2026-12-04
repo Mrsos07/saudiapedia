@@ -1,6 +1,6 @@
 import Image from 'next/image';
 import Link from 'next/link';
-import { administrativeRegions, entryPath, type Entry, type ImageCredit, type Locale } from '../lib/encyclopedia';
+import { administrativeRegions, entryPath, type EntrySummary, type ImageCredit, type Locale } from '../lib/encyclopedia';
 import { imageCreditParts } from '../lib/image-credit';
 import { PublicImage } from './public-image';
 import { InteractiveRegionMap } from './region-map';
@@ -22,7 +22,7 @@ export function SectionHeading({ locale, eyebrow, title, text, href, action }: {
   return <div className="section-heading"><div>{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h2>{title}</h2>{text && <p className="section-description">{text}</p>}</div>{href && <Link className="text-link" href={href}>{action || (locale === 'ar' ? 'عرض الكل' : 'View all')} <Arrow locale={locale} /></Link>}</div>;
 }
 
-export function EntryCard({ entry, locale, index, large = false }: { entry: Entry; locale: Locale; index?: number; large?: boolean }) {
+export function EntryCard({ entry, locale, index, large = false }: { entry: EntrySummary; locale: Locale; index?: number; large?: boolean }) {
   return <article className={`entry-card ${large ? 'large' : ''}${entry.kind === 'ruler' ? ' portrait-card' : ''}`}>
     <Link href={entryPath(entry, locale)} className="card-image" tabIndex={-1} aria-hidden="true"><PublicImage src={entry.image} alt="" fill sizes={large ? '(max-width: 700px) 100vw, 55vw' : '(max-width: 700px) 100vw, (max-width: 1100px) 50vw, 33vw'} /><span className="image-label">{entry.category[locale]}</span></Link>
     {entry.imageCredit && <PhotoCredit image={entry.image} locale={locale} credit={entry.imageCredit} />}
@@ -69,12 +69,12 @@ function ArticleDate({ value, locale }: { value?: string; locale: Locale }) {
 }
 
 /** Homepage "latest articles": one featured story and a ranked list (sections are only used for labels). */
-export function LatestArticles({ entries, sections, locale }: { entries: Entry[]; sections: readonly NavigationItem[]; locale: Locale }) {
+export function LatestArticles({ entries, sections, locale }: { entries: EntrySummary[]; sections: readonly NavigationItem[]; locale: Locale }) {
   const ar = locale === 'ar';
   const [featured, ...rest] = entries;
   if (!featured) return null;
-  const sectionLabel = (entry: Entry) => sections.find(item => item.path === (['people', 'rulers'].includes(entry.section) ? 'notable-figures' : entry.section))?.[locale];
-  const meta = (entry: Entry) => <div className="latest-meta">{sectionLabel(entry) && <span className="latest-section-name">{sectionLabel(entry)}</span>}<span>{entry.category[locale]}</span><ArticleDate value={entry.datePublished} locale={locale} /></div>;
+  const sectionLabel = (entry: EntrySummary) => sections.find(item => item.path === (['people', 'rulers'].includes(entry.section) ? 'notable-figures' : entry.section))?.[locale];
+  const meta = (entry: EntrySummary) => <div className="latest-meta">{sectionLabel(entry) && <span className="latest-section-name">{sectionLabel(entry)}</span>}<span>{entry.category[locale]}</span><ArticleDate value={entry.datePublished} locale={locale} /></div>;
   return <section id="latest" className="container section latest-section" aria-labelledby="latest-title">
     <div className="section-heading"><div><h2 id="latest-title">{ar ? 'أحدث المقالات' : 'Latest articles'}</h2><p className="section-description">{ar ? 'آخر ما أُضيف إلى الموسوعة من مقالات موثقة بالمصادر، باللغتين العربية والإنجليزية.' : 'The newest sourced articles added to the encyclopedia, in Arabic and English.'}</p></div><Link className="text-link" href={`/${locale}/search`}>{ar ? 'تصفح جميع المقالات' : 'Browse all articles'} <Arrow locale={locale} /></Link></div>
     <div className="latest-grid">
@@ -91,7 +91,7 @@ export function LatestArticles({ entries, sections, locale }: { entries: Entry[]
   </section>;
 }
 
-function RegionMap({ regions, locale }: { regions: Entry[]; locale: Locale }) {
+function RegionMap({ regions, locale }: { regions: EntrySummary[]; locale: Locale }) {
   const ar = locale === 'ar';
   const labels = ar
     ? { seat: 'المقر الإداري', population: 'عدد السكان', share: 'من سكان المملكة', rank: 'الترتيب سكانيًا', action: 'اضغط لاستكشاف المنطقة' }
@@ -115,7 +115,7 @@ function RegionMap({ regions, locale }: { regions: Entry[]; locale: Locale }) {
   </InteractiveRegionMap>;
 }
 
-export function RegionExplorer({ entries, locale }: { entries: Entry[]; locale: Locale }) {
+export function RegionExplorer({ entries, locale }: { entries: EntrySummary[]; locale: Locale }) {
   const regions = administrativeRegions(entries);
   const ar = locale === 'ar';
   return <div className="region-explorer"><div className="region-visual"><RegionMap regions={regions} locale={locale} /><small className="map-hint-pointer">{ar ? 'مرّر المؤشر على منطقة لعرض بياناتها، واضغط عليها للانتقال إلى صفحتها.' : 'Hover over a region to see its data; click to open its page.'}</small><small className="map-hint-touch">{ar ? 'المس أي منطقة للانتقال إلى صفحتها.' : 'Tap a region to open its page.'}</small><small className="region-map-source">{ar ? 'السكان: ' : 'Population: '}<a href={CENSUS_2022.source.url} target="_blank" rel="noreferrer">{CENSUS_2022.source.title[locale]}</a>{ar ? ' · حدود تقريبية مبسطة وليست رسمية، مبنية على Natural Earth' : ' · Simplified, unofficial boundaries made with Natural Earth'}</small></div><div className="region-content"><h2>{locale === 'ar' ? 'مناطق المملكة العربية السعودية' : 'Regions of Saudi Arabia'}</h2><p>{locale === 'ar' ? 'تتكون المملكة من ثلاث عشرة منطقة إدارية. اختر منطقة لقراءة مقالها ومحافظاتها ومواقعها.' : 'Saudi Arabia has thirteen administrative regions. Choose one to read about it, its governorates and its sites.'}</p><div className="region-links">{regions.map((entry, i) => <Link href={entryPath(entry, locale)} key={entry.slug}><span className="region-number">{String(i + 1).padStart(2, '0')}</span>{entry.title[locale]}<Arrow locale={locale} /></Link>)}</div></div></div>;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import type { PayloadRequest } from 'payload';
-import { cmsConfigured, getCMSEntries, mergePair, readCMSEntries, type CMSReader } from '../../src/lib/cms';
+import { cmsConfigured, getCMSEntries, mergePair, PUBLIC_PAGE_SIZE, readCMSArticle, readCMSSummaries, type CMSReader } from '../../src/lib/cms';
 import { decodePublicArticle } from '../../src/collections/public-articles';
 import { readPairedArticles } from '../../src/collections/Articles';
 import { publishedArticleWhere } from '../../src/collections/access';
@@ -77,31 +77,69 @@ function article(locale: 'ar' | 'en', overrides: Record<string, unknown> = {}): 
   };
 }
 
-function reader(pages: unknown[][], inspect?: (options: Parameters<CMSReader['find']>[0]) => void): CMSReader {
+type FindOptions = Parameters<CMSReader['find']>[0] & { select?: Record<string, unknown>; populate?: Record<string, unknown>; pagination?: boolean };
+
+/** Typed double of the Local API: applies page/limit like Payload and records every call. */
+function reader(docs: unknown[], calls: FindOptions[] = []): CMSReader {
   return { find: async (options) => {
-    inspect?.(options);
-    const page = options.page ?? 1;
-    return { docs: pages[page - 1] ?? [], hasNextPage: page < pages.length };
+    const query = options as FindOptions;
+    calls.push(query);
+    const limit = query.limit ?? 10;
+    const page = query.page ?? 1;
+    return { docs: docs.slice((page - 1) * limit, page * limit) };
   } };
 }
 
-test('public reader validates access flags, pagination and pairing across page boundaries', async () => {
-  const pages: number[] = [];
-  const entries = await readCMSEntries(reader([[article('en')], [article('ar')]], (options) => {
-    assert.equal(options.collection, 'articles');
-    assert.equal(options.overrideAccess, false);
-    assert.equal(options.user, null);
-    assert.equal(options.draft, false);
-    assert.equal(options.depth, 1);
-    assert.equal(options.limit, 100);
-    assert.deepEqual(options.where, publishedArticleWhere);
-    pages.push(options.page ?? 1);
+/** Listing tests use the summary reader; content tests use the article reader for the same documents. */
+async function full(docs: unknown[]) {
+  return readCMSArticle(reader(docs), 'people', 'sample-person');
+}
+
+test('listing reads select display fields only, skip COUNT(*) and keep anonymous published access', async () => {
+  const calls: FindOptions[] = [];
+  const many = Array.from({ length: 230 }, (_, index) => article(index % 2 ? 'en' : 'ar', {
+    id: index + 1, translationKey: `pair-${Math.floor(index / 2)}`, slug: `person-${Math.floor(index / 2)}`,
   }));
-  assert.deepEqual(pages, [1, 2]);
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0].title.en, 'Test title');
-  assert.deepEqual(await readCMSEntries(reader([[article('ar')]])), []);
-  assert.deepEqual(await readCMSEntries(reader([[]])), []);
+  const entries = await readCMSSummaries(reader(many, calls));
+  assert.equal(entries.length, 115, 'pairs split across page boundaries stay complete');
+  assert.deepEqual(calls.map(call => call.page), [1, 2, 3], 'a short page ends the read without a count query');
+  for (const call of calls) {
+    assert.equal(call.collection, 'articles');
+    assert.equal(call.overrideAccess, false);
+    assert.equal(call.user, null);
+    assert.equal(call.draft, false);
+    assert.equal(call.pagination, false, 'no COUNT(*) per page');
+    assert.equal(call.limit, PUBLIC_PAGE_SIZE);
+    assert.deepEqual(call.where, { and: [publishedArticleWhere, {}] });
+    for (const field of ['body', 'facts', 'sources', 'authors', 'reviewedBy']) assert.equal(call.select?.[field], undefined, field);
+    for (const field of ['title', 'summary', 'image', 'parent', 'related', 'categoryRef', 'seoTitle', 'noIndex', 'updatedAt']) assert.equal(call.select?.[field], true, field);
+    assert.deepEqual(call.populate?.articles, { section: true, slug: true, translationKey: true });
+    assert.equal((call.populate?.media as Record<string, unknown>).alt, undefined, 'media alt and internals stay unread');
+  }
+  for (const entry of entries) assert.ok(!('body' in entry) && !('facts' in entry) && !('sources' in entry));
+  assert.deepEqual(await readCMSSummaries(reader([article('ar')])), [], 'an orphan translation is never listed');
+  assert.deepEqual(await readCMSSummaries(reader([])), []);
+});
+
+test('article reads one route with its text and never load the whole inventory', async () => {
+  const calls: FindOptions[] = [];
+  const docs = [article('ar'), article('en')];
+  const entry = await readCMSArticle(reader(docs, calls), 'people', 'sample-person');
+  assert.equal(calls.length, 1);
+  const [call] = calls;
+  assert.equal(call.overrideAccess, false);
+  assert.equal(call.user, null);
+  assert.equal(call.draft, false);
+  assert.equal(call.pagination, false);
+  assert.ok((call.limit ?? 0) <= 3, 'at most the pair plus one duplicate to detect corruption');
+  assert.deepEqual(call.where, { and: [publishedArticleWhere, { and: [{ section: { equals: 'people' } }, { slug: { equals: 'sample-person' } }] }] });
+  for (const field of ['body', 'facts', 'sources']) assert.equal(call.select?.[field], true, field);
+  assert.equal(call.select?.authors, undefined);
+  assert.equal(entry?.title.en, 'Test title');
+  assert.deepEqual(entry?.sources, [{ title: { ar: 'Reference', en: 'Reference' }, url: 'https://example.org/reference' }]);
+  assert.equal(await readCMSArticle(reader([]), 'people', 'missing'), null);
+  assert.equal(await readCMSArticle(reader([article('ar')]), 'people', 'sample-person'), null, 'no valid translation: not found, not an error');
+  await assert.rejects(readCMSArticle(reader([article('ar'), article('ar', { id: 3 }), article('en')]), 'people', 'sample-person'), /inconsistent bilingual/);
 });
 
 test('runtime decoder rejects malformed or nonpublic documents before array access', async () => {
@@ -114,31 +152,39 @@ test('runtime decoder rejects malformed or nonpublic documents before array acce
   ];
   for (const doc of bad) {
     assert.throws(() => decodePublicArticle(doc), /invalid approved article/);
-    await assert.rejects(readCMSEntries(reader([[doc]])), /invalid approved article/);
+    await assert.rejects(full([doc, article('en')]), /invalid approved article/);
+  }
+  // Listings validate every field they read and ignore text they do not read.
+  for (const doc of [null, 42, article('ar', { locale: 'fr' }), article('ar', { title: '' }), article('ar', { _status: 'draft' }), article('ar', { imageAlt: 42 })]) {
+    await assert.rejects(readCMSSummaries(reader([doc])), /invalid approved article/);
   }
 });
 
 test('inconsistent canonical pairs fail without silently overwriting or returning demo', async () => {
   for (const override of [
-    { section: 'history' }, { slug: 'different' }, { translationKey: 'different' }, { period: '1932' }, { kind: 'ruler' },
+    // The article read is filtered by route, so section/slug mismatches are covered by the listing checks below.
+    { translationKey: 'different' }, { period: '1932' }, { kind: 'ruler' },
     { facts: [{ label: 'Label', value: 'Value' }] },
     { body: [{ heading: 'One', text: 'Text' }, { heading: 'Two', text: 'Text' }] },
     { sources: [{ title: 'Other', url: 'https://example.org/other' }] }, { image: 99 },
   ]) {
-    await assert.rejects(readCMSEntries(reader([[article('ar'), article('en', override)]])), /inconsistent bilingual/);
+    await assert.rejects(full([article('ar'), article('en', override)]), /inconsistent bilingual/);
+  }
+  for (const override of [{ section: 'history' }, { slug: 'different' }, { period: '1932' }, { kind: 'ruler' }, { image: 99 }]) {
+    await assert.rejects(readCMSSummaries(reader([article('ar'), article('en', override)])), /inconsistent bilingual/);
   }
   assert.equal(mergePair(decodePublicArticle(article('ar')), decodePublicArticle(article('en', { translationKey: 'other' }))), null);
-  await assert.rejects(readCMSEntries(reader([[article('ar'), article('ar', { id: 3 }), article('en')]])), /inconsistent bilingual/);
-  await assert.rejects(readCMSEntries(reader([[article('ar'), article('en'),
-    article('ar', { id: 3, translationKey: 'second' }), article('en', { id: 4, translationKey: 'second' })]])), /inconsistent bilingual/);
+  await assert.rejects(readCMSSummaries(reader([article('ar'), article('ar', { id: 3 }), article('en')])), /inconsistent bilingual/);
+  await assert.rejects(readCMSSummaries(reader([article('ar'), article('en'),
+    article('ar', { id: 3, translationKey: 'second' }), article('en', { id: 4, translationKey: 'second' })])), /inconsistent bilingual/);
   const failure = new Error('Database read failed');
-  await assert.rejects(readCMSEntries({ find: async () => { throw failure; } }), (error: unknown) => error === failure);
+  await assert.rejects(readCMSSummaries({ find: async () => { throw failure; } }), (error: unknown) => error === failure);
+  await assert.rejects(readCMSArticle({ find: async () => { throw failure; } }, 'people', 'sample-person'), (error: unknown) => error === failure);
 });
 
 test('images require the same released asset and bilingual alt; fallback describes Diriyah honestly', async () => {
   const media = { id: 7, published: true, url: '/api/media/file/photo.webp' };
-  const run = async (ar: Record<string, unknown>, en = ar) =>
-    (await readCMSEntries(reader([[article('ar', ar), article('en', en)]])))[0];
+  const run = async (ar: Record<string, unknown>, en = ar) => (await full([article('ar', ar), article('en', en)]))!;
   assert.equal((await run({ image: media, imageAlt: 'Actual image description' })).image, media.url);
   for (const url of ['https://bucket.example.org/photo.webp', 'https://bucket.example.org/api/media/file/photo.webp',
     '/api/media/file/photo.webp?token=secret', '/api/media/file/photo.webp#fragment', 'https://[', 'javascript:alert(1)']) {
@@ -155,10 +201,16 @@ test('images require the same released asset and bilingual alt; fallback describ
   }
   await assert.rejects(run({ image: media, imageAlt: 'Photo' }, { image: { ...media, id: 8 }, imageAlt: 'Photo' }), /inconsistent bilingual/);
   await assert.rejects(run({ image: media, imageAlt: 'Photo' }, { image: { ...media, url: '/api/media/file/other.webp' }, imageAlt: 'Photo' }), /inconsistent bilingual/);
+  // Listing and article reads agree on every listing field (cards, SEO and the article page show the same data).
+  const docs = [article('ar', { image: media, imageAlt: 'صورة', seoTitle: 'SEO', canonicalURL: 'https://example.org/x' }), article('en', { image: media, imageAlt: 'Photo' })];
+  const [summary] = await readCMSSummaries(reader(docs));
+  const detail: Record<string, unknown> = { ...(await full(docs))! };
+  for (const key of ['facts', 'body', 'sources']) delete detail[key];
+  assert.deepEqual(summary, detail);
 });
 
 test('a linked subsection of the same section names the category; otherwise the article text is kept', async () => {
-  const run = async (ar: Record<string, unknown>, en = ar) => (await readCMSEntries(reader([[article('ar', ar), article('en', en)]])))[0];
+  const run = async (ar: Record<string, unknown>, en = ar) => (await readCMSSummaries(reader([article('ar', ar), article('en', en)])))[0];
   const plain = await run({});
   const subsection = (overrides: Record<string, unknown> = {}) => ({ id: 5, nameAr: ' الفن ', nameEn: 'Arts', section: plain.section, ...overrides });
   assert.deepEqual((await run({ categoryRef: subsection() })).category, { ar: 'الفن', en: 'Arts' });
@@ -169,20 +221,31 @@ test('a linked subsection of the same section names the category; otherwise the 
 });
 
 type AdapterOptions = Parameters<PayloadRequest['payload']['db']['find']>[0];
-function anonymous(find: (options: AdapterOptions) => Promise<{ docs: unknown[]; hasNextPage: boolean }>): PayloadRequest {
+function anonymous(find: (options: AdapterOptions) => Promise<{ docs: unknown[] }>): PayloadRequest {
   // Minimal typed double, not a real PayloadRequest or database adapter.
   return { user: null, context: { skipPairCheck: true }, payload: { db: { find } } } as unknown as PayloadRequest;
 }
+/** Adapter double that applies page/limit; the access check must find the last page without a count. */
+const pages = (docs: unknown[]) => async (options: AdapterOptions) => {
+  const limit = options.limit ?? 10;
+  const page = options.page ?? 1;
+  return { docs: docs.slice((page - 1) * limit, page * limit) };
+};
 
 test('anonymous access uses a nonrecursive fixed adapter query and denies orphan/mismatched IDs', async () => {
   for (const docs of [[], [article('ar')], [article('ar'), article('en', { slug: 'different' })],
     [article('ar'), article('en', { translationKey: 'other' })], [article('ar'), article('en', { image: 7 })],
+    [article('ar'), article('en', { facts: [{ label: 'L', value: 'V' }] })],
+    [article('ar'), article('en', { body: [{ heading: 'A', text: 'T' }, { heading: 'B', text: 'T' }] })],
+    [article('ar'), article('en', { sources: [{ title: 'Other', url: 'https://example.org/other' }] })],
+    [article('ar', { body: [] }), article('en', { body: [] })],
     [article('ar', { categoryRef: 1 }), article('en', { categoryRef: 2 })],
     [article('ar', { authors: [3, 4] }), article('en', { authors: [4, 3] })]]) {
-    assert.deepEqual(await readPairedArticles({ req: anonymous(async () => ({ docs, hasNextPage: false })) }),
+    assert.deepEqual(await readPairedArticles({ req: anonymous(pages(docs)) }),
       { and: [publishedArticleWhere, { id: { in: [] } }] });
   }
   const seen: number[] = [];
+  const many = Array.from({ length: 201 }, (_, index) => article(index % 2 ? 'en' : 'ar', { id: index + 1, translationKey: `k${Math.floor(index / 2)}`, slug: `s${Math.floor(index / 2)}` }));
   const req = anonymous(async (options) => {
     assert.equal(options.req, req);
     assert.equal(options.collection, 'articles');
@@ -190,21 +253,40 @@ test('anonymous access uses a nonrecursive fixed adapter query and denies orphan
     assert.equal(options.versions, undefined);
     assert.equal(options.draftsEnabled, false);
     assert.equal(options.joins, false);
-    assert.equal(options.select?.body, true);
+    assert.equal(options.pagination, false, 'no COUNT(*) per page');
+    // Pairing compares row counts and source URLs only; article text never leaves the database here.
+    assert.deepEqual(options.select?.body, { id: true });
+    assert.deepEqual(options.select?.facts, { id: true });
+    assert.deepEqual(options.select?.sources, { url: true });
+    for (const field of ['title', 'summary', 'category', 'imageAlt']) assert.equal(options.select?.[field as keyof typeof options.select], undefined, field);
     seen.push(options.page ?? 1);
-    return { docs: [article(options.page === 1 ? 'ar' : 'en')], hasNextPage: options.page === 1 };
+    return pages(many)(options);
   });
-  assert.deepEqual(await readPairedArticles({ req }), { and: [publishedArticleWhere, { id: { in: [1, 2] } }] });
-  assert.deepEqual(seen, [1, 2]);
+  const result = await readPairedArticles({ req }) as { and: [unknown, { id: { in: number[] } }] };
+  assert.equal(result.and[1].id.in.length, 200, 'the trailing orphan is excluded');
+  assert.deepEqual(seen, [1, 2, 3]);
   await assert.rejects(async () => readPairedArticles({ req: anonymous(async () => { throw new Error('Adapter failure'); }) }), /Adapter failure/);
 });
 
-test('anonymous pair decisions are not cached; staff reads bypass pair discovery', async () => {
+test('anonymous pair decisions are shared within one request only; staff reads bypass pair discovery', async () => {
   let docs = [article('ar'), article('en')];
-  const req = anonymous(async () => ({ docs, hasNextPage: false }));
+  let reads = 0;
+  const find = async (options: AdapterOptions) => { reads += 1; return pages(docs)(options); };
+  const req = anonymous(find);
+  // Relationship population and multi-page reads of one request reuse the check.
   assert.deepEqual(await readPairedArticles({ req }), { and: [publishedArticleWhere, { id: { in: [1, 2] } }] });
+  assert.deepEqual(await readPairedArticles({ req }), { and: [publishedArticleWhere, { id: { in: [1, 2] } }] });
+  assert.equal(reads, 1);
+  // A new request notices an unpublished translation immediately.
   docs = [article('ar')];
-  assert.deepEqual(await readPairedArticles({ req }), { and: [publishedArticleWhere, { id: { in: [] } }] });
+  assert.deepEqual(await readPairedArticles({ req: anonymous(find) }), { and: [publishedArticleWhere, { id: { in: [] } }] });
+  assert.equal(reads, 2);
+  // A failed check is not reused.
+  let fail = true;
+  const flaky = anonymous(async (options) => { if (fail) throw new Error('Adapter failure'); return pages([article('ar'), article('en')])(options); });
+  await assert.rejects(async () => readPairedArticles({ req: flaky }), /Adapter failure/);
+  fail = false;
+  assert.deepEqual(await readPairedArticles({ req: flaky }), { and: [publishedArticleWhere, { id: { in: [1, 2] } }] });
   for (const role of ['administrator', 'reviewer', 'editor', 'translator']) {
     const staff = { user: { id: 1, collection: 'users', role } } as unknown as PayloadRequest;
     assert.equal(await readPairedArticles({ req: staff }), true);

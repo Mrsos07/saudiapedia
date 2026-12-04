@@ -2,6 +2,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { APIError, type CollectionBeforeChangeHook, type CollectionBeforeOperationHook, type CollectionConfig } from 'payload';
 import { boundPublicReads, canReview, hasRole, isAdmin, isStaff, roles } from './access';
+import { markMediaChange, markMediaDelete } from './public-content';
 
 const publicationIntent = new WeakMap<object, boolean>();
 const imageEditIntent = new WeakMap<object, boolean>();
@@ -146,7 +147,7 @@ export const Media: CollectionConfig = {
       return headers;
     },
   },
-  hooks: { beforeOperation: [validateOriginalUpload, boundPublicReads], beforeChange: [enforceMediaPublication] },
+  hooks: { beforeOperation: [validateOriginalUpload, boundPublicReads], beforeChange: [enforceMediaPublication], afterChange: [markMediaChange], afterDelete: [markMediaDelete] },
   fields: [
     { name: 'alt', type: 'text', required: true, label: { ar: 'النص البديل للصورة', en: 'Image alternative text' } },
     { name: 'attribution', type: 'text', required: true, label: { ar: 'نسبة العمل إلى صاحبه', en: 'Attribution' } },

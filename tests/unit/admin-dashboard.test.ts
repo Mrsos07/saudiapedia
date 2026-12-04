@@ -65,12 +65,12 @@ test('dashboard copy has equivalent keys, Arabic fallback, and honest document c
   const en = strings(objectLiteral(property(copy, 'en')));
   assert.deepEqual(Object.keys(ar).sort(), Object.keys(en).sort());
   for (const value of Object.values(ar)) assert.match(value, /[\u0600-\u06ff]/);
-  assert.equal(ar.articles, 'وثائق المقالات (كل لغة مستقلة)');
-  assert.equal(en.articles, 'Article documents (each language counted separately)');
+  assert.equal(ar.articles, 'وثائق الصفحات (كل لغة مستقلة)');
+  assert.equal(en.articles, 'Page documents (each language counted separately)');
   assert.equal(ar.unavailable, 'غير متاح');
   assert.equal(en.unavailable, 'Unavailable');
-  assert.match(ar.countNote, /ليست عدد الموضوعات/);
-  assert.match(en.countNote, /not counts of topics/);
+  assert.match(ar.countNote, /ليست عدد الصفحات الرئيسية/);
+  assert.match(en.countNote, /not counts of main pages/);
   assert.match(en.authorsDescription, /not login accounts/);
   for (const language of [undefined, 'fr', 'ar']) assert.equal(loginLanguage(language), 'ar');
   assert.equal(loginLanguage('en'), 'en');

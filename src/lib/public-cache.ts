@@ -2,7 +2,6 @@
 export const PUBLIC_CONTENT_TAG = 'public-cms-content';
 /** Upper bound for writes that bypass the REST route, such as CLI Local API scripts or SQL repair. */
 export const PUBLIC_CONTENT_TTL_SECONDS = 300;
-const CONTENT_COLLECTIONS = new Set(['articles', 'media', 'categories', 'sections', 'authors', 'sources']);
 
 type Slot = { value?: unknown; fresh: number; generation: number; loading?: Promise<unknown>; loadingGeneration?: number };
 type Store = { generation: number; slots: Map<string, Slot> };
@@ -27,7 +26,8 @@ function deepFreeze<T>(value: T): T {
  * In-memory cache for published CMS reads. Next's data cache refuses items over 2 MB, and the
  * published article set exceeded that, so every request re-read the whole CMS. This cache has no
  * size limit and is per process (the service runs one instance; see AGENTS.md).
- * - Concurrent misses share one database read (single flight).
+ * - Concurrent misses share one: another instance or process keeps its own copy until its TTL expires
+ * (tests/unit/public-cache.test.ts; the Render service runs one instance,
  * - After the TTL the last value is served while one background read refreshes it.
  * - invalidatePublicContent() drops values immediately: the next request waits for fresh data.
  * - Failed reads are never cached; with no usable value the error reaches the caller.
@@ -55,16 +55,45 @@ export function publicCache<T>(read: () => Promise<T>, key: string, ttlSeconds =
   };
 }
 
+/** Keyed variant (e.g. one entry per article route). Keys must come from a bounded set such as the cached listing. */
+export function publicCacheFor<T>(read: (key: string) => Promise<T>, prefix: string, ttlSeconds = PUBLIC_CONTENT_TTL_SECONDS): (key: string) => Promise<T> {
+  const readers = new Map<string, () => Promise<T>>();
+  return (key: string) => {
+    let reader = readers.get(key);
+    if (!reader) readers.set(key, (reader = publicCache(() => read(key), `${prefix}:${key}`, ttlSeconds)));
+    return reader();
+  };
+}
+
 /** Payload treats POST + X-(Payload-)HTTP-Method-Override: GET as a read (admin relationship/list queries). */
 export function effectiveMethod(method: string, request: Pick<Request, 'headers'>): string {
   const override = request.headers.get('X-Payload-HTTP-Method-Override') ?? request.headers.get('X-HTTP-Method-Override');
   return method === 'POST' && override === 'GET' ? 'GET' : method;
 }
 
-/** Runs after Payload has committed the REST operation. Denied requests changed nothing. */
-export function invalidatesPublicContent(method: string, collection: string | undefined, status: number): boolean {
-  return !['GET', 'HEAD', 'OPTIONS'].includes(method) && status !== 401 && status !== 403
-    && collection !== undefined && CONTENT_COLLECTIONS.has(collection);
+const changedRequests = new WeakSet<object>();
+
+/** Called by afterChange/afterDelete hooks (src/collections/public-content.ts) when a write alters what
+ * anonymous readers can see. Hooks run inside the operation's transaction, so this only records the change;
+ * the caller invalidates after Payload has committed (REST route, MCP transaction). */
+export function markPublicContentChanged(req: object): void {
+  changedRequests.add(req);
+}
+
+export function publicContentChanged(req: object): boolean {
+  return changedRequests.has(req);
+}
+
+/** Call after Payload has returned from the operation, i.e. after commit or rollback. Reads (including admin
+ * POSTs such as `/access/:id` and method-override queries) and writes rejected before saving (validation,
+ * conflicts, denials) never run change hooks, so they keep the cache. A write that reached the database is
+ * treated as changed whatever the response status: rare rollbacks after the hook cost one extra reload, while
+ * a missed unpublish would keep a stale public copy. */
+export function invalidateIfPublicContentChanged(req: object): boolean {
+  if (!publicContentChanged(req)) return false;
+  changedRequests.delete(req);
+  invalidatePublicContent();
+  return true;
 }
 
 export function invalidatePublicContent(): void {

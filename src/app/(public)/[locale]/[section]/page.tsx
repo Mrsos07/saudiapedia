@@ -2,13 +2,15 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { EntryCard, RegionExplorer, SearchForm } from '@/components/encyclopedia';
-import { getContent } from '@/lib/content';
+import { getArticle, getContent } from '@/lib/content';
 import { JsonLd } from '@/components/json-ld';
 import { entryPath, isLocale } from '@/lib/encyclopedia';
-import { brand, pageMetadata, photoCredits, sectionName } from '@/lib/site';
-import { breadcrumbs, collectionPage } from '@/lib/structured-data';
+import { brand, pageMetadata, photoCredits, sectionName, siteUrl } from '@/lib/site';
+import { article as articleSchema, breadcrumbs, collectionPage, organization, website } from '@/lib/structured-data';
 import { sectionCategories, sectionListing } from '@/lib/subsections';
 import { getSections } from '@/lib/sections';
+import { sectionHome } from '@/lib/structure';
+import { SectionHome } from '@/components/section-home';
 import type { Locale } from '@/lib/encyclopedia';
 import type { SectionInfo } from '@/lib/sections';
 
@@ -34,7 +36,11 @@ export async function generateMetadata({ params }: Props) {
   const { sections } = await getSections();
   const title = titleFor(section, locale, sections);
   if (!title) return {};
-  const { preview } = await getContent();
+  const { entries, preview } = await getContent();
+  const home = sectionHome(entries, section);
+  if (home) {
+    return pageMetadata(locale, home.title[locale], home.summary[locale], `/${section}`, preview || home.status !== 'published');
+  }
   return pageMetadata(locale, title, sectionDescription(title, locale), `/${section}`, preview);
 }
 function sectionDescription(title: string, locale: Locale) {
@@ -82,9 +88,20 @@ export default async function SectionPage({ params, searchParams }: Props) {
   const page = Math.max(1, Math.min(Math.ceil(filtered.length / 9) || 1, Number.parseInt(query.page || '1', 10) || 1));
   const pages = Math.ceil(filtered.length / 9);
   const canonicalView = query.category === undefined && query.page === undefined;
+  const listedHome = sectionHome(entries, section);
+  // A section landing page shows the home article's text: read only that pair in full.
+  const home = listedHome && !policy ? await getArticle(listedHome.section, listedHome.slug) : null;
+  if (home) {
+    const url = `${siteUrl}/${locale}/${section}`;
+    const graph = [organization(), website(locale), articleSchema(home, locale, url), breadcrumbs([
+      { name: brand[locale], path: `/${locale}` },
+      { name: title, path: `/${locale}/${section}` },
+    ])];
+    return <main id="main-content">{!preview && <JsonLd graph={graph} />}<SectionHome entry={home} entries={entries} locale={locale} sectionTitle={title} /></main>;
+  }
   const graph = [breadcrumbs([{ name: brand[locale], path: `/${locale}` }, { name: title, path: `/${locale}/${section}` }])];
   if (canonicalView && !policy) graph.unshift(collectionPage(locale, title, sectionDescription(title, locale), `/${locale}/${section}`, filtered.slice(0, 9), entry => entryPath(entry, locale)));
-  return <main id="main-content">{!preview && <JsonLd graph={graph} />}<div className="page-hero"><div className="container"><nav className="breadcrumbs" aria-label={ar ? 'مسار التنقل' : 'Breadcrumb'}><Link href={`/${locale}`}>{ar ? 'الرئيسية' : 'Home'}</Link><span>/</span><span>{title}</span></nav><h1 className="page-heading">{title}</h1><p className="page-intro">{section === 'notable-figures' ? (ar ? 'سير حكّام المملكة والشخصيات التي أسهمت في تاريخها وعلمها وثقافتها. اعرض الجميع أو اختر تصنيفًا.' : 'Biographies of the Kingdom’s rulers and of people who contributed to its history, scholarship and culture. Show all or choose a category.') : (ar ? 'مقالات هذا القسم، ولكل مقال مصادره.' : 'Articles in this section, each with its sources.')}</p></div></div>
-    {policy ? <Policy section={section} locale={locale} /> : <div className="container section">{preview && <p className="preview-notice">{ar ? 'مقدمات تحريرية قيد المراجعة؛ ليست مقالات معتمدة للنشر.' : 'Editorial introductions awaiting review; not publication-approved articles.'}</p>}{section === 'regions' && <RegionExplorer entries={entries} locale={locale} />}<div className="listing-toolbar"><span className="content-count">{filtered.length.toLocaleString(locale)} {ar ? 'موضوعًا متاحًا' : 'topics available'}</span><Link className="text-link" href={`/${locale}/search`}>{ar ? 'ابحث في جميع الأقسام' : 'Search all sections'}</Link></div>{categories.length > 1 && <nav className="filter-tabs" aria-label={ar ? 'تصفية الموضوعات' : 'Topic filters'}><Link className={!category ? 'active' : ''} href={`/${locale}/${section}${defaultCategory ? `?category=${ALL_CATEGORIES}` : ''}`}>{ar ? 'الكل' : 'All'}</Link>{categories.map(c => <Link key={c} className={c === category ? 'active' : ''} href={`/${locale}/${section}?category=${encodeURIComponent(c)}`}>{c}</Link>)}</nav>}<div className="card-grid">{filtered.slice((page - 1) * 9, page * 9).map(entry => <EntryCard entry={entry} locale={locale} key={`${entry.section}/${entry.slug}`} />)}</div>{!filtered.length && <div className="empty-state"><h2>{ar ? 'بانتظار المقالات المعتمدة' : 'Awaiting approved articles'}</h2><p>{ar ? 'تظهر الموضوعات بعد اعتماد النسختين العربية والإنجليزية.' : 'Topics appear once both Arabic and English versions are approved.'}</p><SearchForm locale={locale} compact /></div>}{pages > 1 && <nav className="pagination" aria-label={ar ? 'صفحات النتائج' : 'Result pages'}>{Array.from({ length: pages }, (_, i) => <Link key={i} className={page === i + 1 ? 'active' : ''} aria-current={page === i + 1 ? 'page' : undefined} href={`/${locale}/${section}?page=${i + 1}${categoryQuery ? `&category=${categoryQuery}` : ''}`}>{(i + 1).toLocaleString(locale)}</Link>)}</nav>}</div>}
+  return <main id="main-content">{!preview && <JsonLd graph={graph} />}<div className="page-hero"><div className="container"><nav className="breadcrumbs" aria-label={ar ? 'مسار التنقل' : 'Breadcrumb'}><Link href={`/${locale}`}>{ar ? 'الرئيسية' : 'Home'}</Link><span>/</span><span>{title}</span></nav><h1 className="page-heading">{title}</h1><p className="page-intro">{section === 'notable-figures' ? (ar ? 'سير حكّام المملكة والشخصيات التي أسهمت في تاريخها وعلمها وثقافتها. اعرض الجميع أو اختر تصنيفًا.' : 'Biographies of the Kingdom’s rulers and of people who contributed to its history, scholarship and culture. Show all or choose a category.') : (ar ? 'صفحات هذا القسم، ولكل صفحة مصادرها.' : 'Pages in this section, each with its sources.')}</p></div></div>
+    {policy ? <Policy section={section} locale={locale} /> : <div className="container section">{preview && <p className="preview-notice">{ar ? 'مقدمات تحريرية قيد المراجعة؛ ليست صفحات معتمدة للنشر.' : 'Editorial introductions awaiting review; not publication-approved pages.'}</p>}{section === 'regions' && <RegionExplorer entries={entries} locale={locale} />}<div className="listing-toolbar"><span className="content-count">{filtered.length.toLocaleString(locale)} {ar ? 'صفحة متاحة' : 'pages available'}</span><Link className="text-link" href={`/${locale}/search`}>{ar ? 'ابحث في جميع الأقسام' : 'Search all sections'}</Link></div>{categories.length > 1 && <nav className="filter-tabs" aria-label={ar ? 'تصفية الصفحات' : 'Page filters'}><Link className={!category ? 'active' : ''} href={`/${locale}/${section}${defaultCategory ? `?category=${ALL_CATEGORIES}` : ''}`}>{ar ? 'الكل' : 'All'}</Link>{categories.map(c => <Link key={c} className={c === category ? 'active' : ''} href={`/${locale}/${section}?category=${encodeURIComponent(c)}`}>{c}</Link>)}</nav>}<div className="card-grid">{filtered.slice((page - 1) * 9, page * 9).map(entry => <EntryCard entry={entry} locale={locale} key={`${entry.section}/${entry.slug}`} />)}</div>{!filtered.length && <div className="empty-state"><h2>{ar ? 'بانتظار الصفحات المعتمدة' : 'Awaiting approved pages'}</h2><p>{ar ? 'تظهر الصفحات بعد اعتماد النسختين العربية والإنجليزية.' : 'Pages appear once both Arabic and English versions are approved.'}</p><SearchForm locale={locale} compact /></div>}{pages > 1 && <nav className="pagination" aria-label={ar ? 'صفحات النتائج' : 'Result pages'}>{Array.from({ length: pages }, (_, i) => <Link key={i} className={page === i + 1 ? 'active' : ''} aria-current={page === i + 1 ? 'page' : undefined} href={`/${locale}/${section}?page=${i + 1}${categoryQuery ? `&category=${categoryQuery}` : ''}`}>{(i + 1).toLocaleString(locale)}</Link>)}</nav>}</div>}
   </main>;
 }

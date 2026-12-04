@@ -1,4 +1,4 @@
-import { entryPath, type Entry } from './encyclopedia';
+import { entryPath, type EntrySummary } from './encyclopedia';
 import { indexableEntry } from './article-metadata';
 import { brand, intro, publicNavigation, siteUrl } from './site';
 
@@ -10,7 +10,7 @@ const inline = (text: string, max = 220) => {
 const link = (label: string, path: string) => `[${inline(label, 120)}](${siteUrl}${path})`;
 
 /** /llms.txt (llmstxt.org): a curated Markdown map of the encyclopedia for AI assistants, limited to indexable translations. */
-export function llmsText(entries: Entry[], sections: readonly { slug: string; name: { ar: string; en: string } }[]): string {
+export function llmsText(entries: EntrySummary[], sections: readonly { slug: string; name: { ar: string; en: string } }[]): string {
   const groups = publicNavigation(sections).map(section => ({
     section,
     entries: entries.filter(entry => (['people', 'rulers'].includes(entry.section) ? 'notable-figures' : entry.section) === section.path

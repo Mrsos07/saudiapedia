@@ -1,57 +1,93 @@
 import { randomUUID } from 'node:crypto';
-import { APIError, type Access, type CollectionBeforeChangeHook, type CollectionBeforeOperationHook, type CollectionConfig } from 'payload';
+import { APIError, type Access, type CollectionBeforeChangeHook, type CollectionBeforeOperationHook, type CollectionConfig, type PayloadRequest, type Where } from 'payload';
 import { boundPublicReads, canReview, hasRole, isAdmin, isStaff, nonEmpty, publishedArticleWhere, roles, validHTTPURL, validateURL } from './access';
-import { decodePublicArticle, groupPublicArticles, matchingPublicPair, type PublicArticle } from './public-articles';
+import { decodePublicSummary, groupPublicArticles, matchingPublicSummaryPair, type PublicArticleSummary } from './public-articles';
+import { markArticleChange, markArticleDelete } from './public-content';
 import { canonicalRelationshipID, canonicalRelationshipIDs, MAX_ARTICLE_AUTHORS, sameEditorialRelations, validateEditorialRelations, type EditorialRelations } from './editorial-relations';
-import { bodyRoles, entityTypes, MAX_RELATED_ARTICLES, siteTypes, validateStructureRelations } from './structure-relations';
+import { bodyRoles, entityTypes, MAX_RELATED_ARTICLES, pageTypes, siteTypes, validateStructureRelations } from './structure-relations';
 import { articleEditor } from './article-editor';
 import { richTextPlain, sanitizeRichText } from '../lib/rich-text';
 
+const PAIR_CHECK_PAGE = 100;
+/** Only what pairing compares: identity, structure, array lengths and source URLs. Article text, facts,
+ * rich-text content and source titles stay in the database; public readers decode and validate them. */
+const pairCheckSelect = {
+  id: true, _status: true, reviewStatus: true, locale: true, translationKey: true, section: true, slug: true,
+  period: true, kind: true, image: true, pageType: true, isSectionHome: true, categoryRef: true, authors: true,
+  facts: { id: true }, body: { id: true }, sources: { url: true },
+} as const;
+type PairIdentity = PublicArticleSummary & { facts: number; body: number; sources: string[] };
+
+function pairIdentity(doc: unknown): PairIdentity {
+  const invalid = () => { throw new Error('CMS returned an invalid approved article. Editorial data repair is required.'); };
+  if (!doc || typeof doc !== 'object') return invalid();
+  const value = doc as Record<string, unknown>;
+  const rows = (key: string) => (Array.isArray(value[key]) ? value[key] as unknown[] : value[key] == null ? [] : invalid());
+  // Summary fields that are not selected here are optional to the decoder; give it neutral placeholders.
+  const summary = decodePublicSummary({ ...value, title: '-', summary: '-', category: '-' });
+  const sources = rows('sources').map((row) => (row && typeof row === 'object' && typeof (row as { url?: unknown }).url === 'string'
+    ? (row as { url: string }).url : invalid()));
+  return { ...summary, facts: rows('facts').length, body: rows('body').length, sources };
+}
+
+function samePairStructure(ar: PairIdentity, en: PairIdentity): boolean {
+  return matchingPublicSummaryPair(ar, en) && ar.facts === en.facts && ar.body === en.body && ar.body > 0
+    && ar.sources.length === en.sources.length && ar.sources.length > 0
+    && ar.sources.every((url, index) => url === en.sources[index]);
+}
+
+/** One pair check per request object: relationship population (parent, related, rich-text links) and
+ * multi-page public reads that share a req reuse it. A new request always runs a new check. */
+const pairChecks = new WeakMap<object, Promise<Where>>();
+
 export const readPairedArticles: Access = async ({ req }) => {
   if (hasRole(req, roles)) return true;
-  const articles: PublicArticle[] = [];
+  let check = pairChecks.get(req);
+  if (!check) {
+    check = eligiblePairs(req);
+    pairChecks.set(req, check);
+    check.catch(() => pairChecks.delete(req));
+  }
+  return check;
+};
+
+async function eligiblePairs(req: PayloadRequest): Promise<Where> {
+  const articles: PairIdentity[] = [];
   const editorial = new Map<string, EditorialRelations>();
-  let page = 1;
-  do {
+  for (let page = 1; ; page += 1) {
     // Intentional, server-only adapter read: main documents, fixed publication
     // predicate, explicit projection, no client where/context override and no
     // relationship population. It cannot recurse into collection access/hooks.
     // Only eligible IDs escape this check, never the raw adapter documents.
+    // pagination: false skips Payload's COUNT(*); a short page ends the loop.
     const result = await req.payload.db.find<unknown>({
       collection: 'articles', req, where: publishedArticleWhere,
-      draftsEnabled: false, joins: false, pagination: true, limit: 100, page, sort: 'id',
-      select: {
-        id: true, _status: true, reviewStatus: true, locale: true, translationKey: true,
-        section: true, slug: true, title: true, summary: true, category: true,
-        period: true, kind: true, featured: true, image: true, imageAlt: true,
-        facts: true, body: true, sources: true, categoryRef: true, authors: true,
-      },
+      draftsEnabled: false, joins: false, pagination: false, limit: PAIR_CHECK_PAGE, page, sort: 'id',
+      select: pairCheckSelect,
     });
     for (const doc of result.docs) {
-      const article = decodePublicArticle(doc);
-      if (!doc || typeof doc !== 'object') throw new Error('Invalid article document');
-      const relations = { categoryRef: 'categoryRef' in doc ? doc.categoryRef : undefined, authors: 'authors' in doc ? doc.authors : undefined };
+      const article = pairIdentity(doc);
+      const relations = { categoryRef: (doc as Record<string, unknown>).categoryRef, authors: (doc as Record<string, unknown>).authors };
       canonicalRelationshipID(relations.categoryRef);
       canonicalRelationshipIDs(relations.authors);
       editorial.set(String(article.id), relations);
       articles.push(article);
     }
-    if (!result.hasNextPage) break;
-    page += 1;
-  } while (true);
+    if (result.docs.length < PAIR_CHECK_PAGE) break;
+  }
   const ids: (number | string)[] = [];
   for (const pair of groupPublicArticles(articles).values()) {
     const ar = pair.find((article) => article.locale === 'ar');
     const en = pair.find((article) => article.locale === 'en');
-    if (pair.length === 2 && ar && en && matchingPublicPair(ar, en)
+    if (pair.length === 2 && ar && en && samePairStructure(ar, en)
       && sameEditorialRelations(editorial.get(String(ar.id)) ?? {}, editorial.get(String(en.id)) ?? {})) ids.push(ar.id, en.id);
   }
-  // Retain the status predicate on the actual read too. Never cache this result:
+  // Retain the status predicate on the actual read too. Never cache this result across requests:
   // a later request must immediately notice either translation being unpublished.
   // An empty Where result means an empty public inventory, not a forbidden CMS.
   // Returning false would make Payload's default Local API throw a 403 here.
   return { and: [publishedArticleWhere, { id: { in: ids } }] };
-};
+}
 
 // Historical constant retained only for the (unused) exhaustive-migration case;
 // the actual set of valid sections is now the `sections` collection, resolved
@@ -61,7 +97,7 @@ const reviewStates = ['draft', 'factual-review', 'translation-review', 'approved
 const substantiveFields = [
   'locale', 'translationKey', 'section', 'slug', 'title', 'summary', 'category', 'period',
   'kind', 'featured', 'image', 'imageAlt', 'facts', 'body', 'sources', 'categoryRef', 'authors',
-  'seoTitle', 'seoDescription', 'canonicalURL', 'noIndex', 'entityType', 'siteType', 'parent', 'related',
+  'seoTitle', 'seoDescription', 'canonicalURL', 'noIndex', 'entityType', 'siteType', 'pageType', 'isSectionHome', 'parent', 'related',
 ];
 
 /** A body row is complete with a heading and either formatted or plain text. */
@@ -200,12 +236,12 @@ export const enforceArticleWorkflow: CollectionBeforeChangeHook = async ({ data,
 
 export const Articles: CollectionConfig = {
   slug: 'articles',
-  labels: { singular: { ar: 'مقال', en: 'Article' }, plural: { ar: 'المقالات', en: 'Articles' } },
+  labels: { singular: { ar: 'صفحة', en: 'Page' }, plural: { ar: 'الصفحات', en: 'Pages' } },
   admin: {
     group: { ar: 'المحتوى', en: 'Content' },
     useAsTitle: 'title',
-    defaultColumns: ['title', 'locale', 'section', 'reviewStatus', '_status'],
-    description: { ar: 'وثيقة لكل لغة. اربط الترجمتين بمفتاح ترجمة وقسم ورابط واحد، وبالتصنيف والكتّاب أنفسهم.', en: 'One document per language. Match translation key, section, slug, category reference and authors between translations.' },
+    defaultColumns: ['title', 'locale', 'section', 'pageType', 'reviewStatus', '_status'],
+    description: { ar: 'صفحة لكل لغة. اجعل الصفحة رئيسية داخل القسم أو فرعية تتبع صفحة رئيسية، واربط الترجمتين بمفتاح ترجمة وقسم ورابط واحد.', en: 'One page per language. Make it a main page in its section or a child page under a main page, and match translation key, section and slug between translations.' },
   },
   access: {
     create: isStaff, update: isStaff, delete: isAdmin,
@@ -217,13 +253,27 @@ export const Articles: CollectionConfig = {
     { fields: ['slug', 'locale', 'section'], unique: true },
     { fields: ['translationKey', 'locale'], unique: true },
   ],
-  hooks: { beforeOperation: [persistEditorialDraft, boundPublicReads], beforeValidate: [validateEditorialRelations, validateStructureRelations], beforeChange: [enforceArticleWorkflow] },
+  hooks: {
+    beforeOperation: [persistEditorialDraft, boundPublicReads], beforeValidate: [validateEditorialRelations, validateStructureRelations], beforeChange: [enforceArticleWorkflow],
+    afterChange: [markArticleChange], afterDelete: [markArticleDelete],
+  },
   fields: [
-    { name: 'title', label: { ar: 'عنوان المقال', en: 'Article title' }, type: 'text', required: true },
-    { name: 'locale', label: { ar: 'لغة المقال', en: 'Article language' }, type: 'select', required: true, defaultValue: 'ar', options: [{ value: 'ar', label: { ar: 'العربية', en: 'Arabic' } }, { value: 'en', label: { ar: 'الإنجليزية', en: 'English' } }], index: true },
+    { name: 'title', label: { ar: 'عنوان الصفحة', en: 'Page title' }, type: 'text', required: true },
+    { name: 'locale', label: { ar: 'لغة الصفحة', en: 'Page language' }, type: 'select', required: true, defaultValue: 'ar', options: [{ value: 'ar', label: { ar: 'العربية', en: 'Arabic' } }, { value: 'en', label: { ar: 'الإنجليزية', en: 'English' } }], index: true },
     {
       name: 'translationKey', label: { ar: 'مفتاح ربط الترجمة', en: 'Translation key' }, type: 'text', required: true, defaultValue: () => randomUUID(), maxLength: 160,
-      admin: { description: { ar: 'يُولّد تلقائيًا. انسخ مفتاح المقال الأصلي عند إنشاء ترجمته؛ لا يتغير بعد الحفظ.', en: 'Generated automatically. Copy the original key when creating its translation; immutable after saving.' } },
+      admin: { description: { ar: 'يُولّد تلقائيًا. انسخ مفتاح الصفحة الأصلية عند إنشاء ترجمتها؛ لا يتغير بعد الحفظ.', en: 'Generated automatically. Copy the original page key when creating its translation; immutable after saving.' } },
+    },
+    {
+      name: 'pageType', label: { ar: 'نوع الصفحة', en: 'Page type' }, type: 'select', required: true, defaultValue: 'main', index: true,
+      options: pageTypes.map(value => ({ value, label: value === 'main'
+        ? { ar: 'صفحة رئيسية', en: 'Main page' }
+        : { ar: 'صفحة فرعية', en: 'Child page' } })),
+      admin: { description: { ar: 'الرئيسية صفحة مستقلة داخل القسم. الفرعية تتبع صفحة رئيسية وتظهر ضمن روابطها.', en: 'A main page stands on its own in the section. A child page belongs to a main page and appears among its links.' } },
+    },
+    {
+      name: 'isSectionHome', label: { ar: 'صفحة القسم الرئيسية', en: 'Section home page' }, type: 'checkbox', defaultValue: false, index: true,
+      admin: { description: { ar: 'اجعل هذه الصفحة واجهة القسم على /القسم. صفحة رئيسية واحدة فقط لكل قسم ولغة.', en: 'Make this page the section landing page at /section. Only one main page per section and language.' } },
     },
     {
       // A plain text field storing the section's stable slug — not a select
@@ -256,7 +306,7 @@ export const Articles: CollectionConfig = {
     { name: 'featured', label: { ar: 'مقال مميز', en: 'Featured article' }, type: 'checkbox', defaultValue: false },
     {
       type: 'collapsible', label: { ar: 'البنية والترابط', en: 'Structure and links' },
-      admin: { description: { ar: 'يحدّد نوع الكيان وموقعه في التسلسل (منطقة ← محافظة ← موقع) والمقالات المرتبطة. اربط المقال بمقالات بلغته نفسها، وطابق الترجمتين.', en: 'Entity type, place in the hierarchy (region → governorate → site) and related articles. Link to articles in the same language and match both translations.' } },
+      admin: { description: { ar: 'حدّد الصفحة الأم للصفحة الفرعية، والصفحات المرتبطة بها. اربط الصفحة بصفحات بلغتها نفسها، وطابق الترجمتين.', en: 'Set the parent of a child page and its related pages. Link to pages in the same language and match both translations.' } },
       fields: [
         { name: 'entityType', label: { ar: 'نوع الكيان', en: 'Entity type' }, type: 'select', index: true, options: entityTypes.map(value => ({ value, label: {
           region: { ar: 'منطقة إدارية', en: 'Administrative region' }, governorate: { ar: 'محافظة', en: 'Governorate' }, city: { ar: 'مدينة', en: 'City' },
@@ -265,10 +315,10 @@ export const Articles: CollectionConfig = {
         { name: 'siteType', label: { ar: 'نوع الموقع', en: 'Site type' }, type: 'select', admin: { condition: (data) => data?.entityType === 'site' }, options: siteTypes.map(value => ({ value, label: {
           historical: { ar: 'تاريخي', en: 'Historical' }, religious: { ar: 'ديني', en: 'Religious' }, tourism: { ar: 'سياحي', en: 'Tourism' }, nature: { ar: 'طبيعي', en: 'Natural' }, museum: { ar: 'متحف', en: 'Museum' },
         }[value] })) },
-        { name: 'parent', label: { ar: 'يتبع', en: 'Part of' }, type: 'relationship', relationTo: 'articles', index: true, maxDepth: 1,
-          admin: { description: { ar: 'المقال الأعلى في التسلسل، مثل المنطقة لمحافظة أو المحافظة لموقع.', en: 'The article above this one, such as the region of a governorate or the governorate of a site.' } } },
-        { name: 'related', label: { ar: 'مقالات مرتبطة', en: 'Related articles' }, type: 'relationship', relationTo: 'articles', hasMany: true, maxRows: MAX_RELATED_ARTICLES, maxDepth: 1,
-          admin: { description: { ar: 'شخصيات وأماكن وأحداث ذات صلة. تظهر الصلة في الاتجاهين تلقائيًا.', en: 'Related people, places and events. Links are shown in both directions automatically.' } } },
+        { name: 'parent', label: { ar: 'الصفحة الرئيسية (الأم)', en: 'Parent main page' }, type: 'relationship', relationTo: 'articles', index: true, maxDepth: 1,
+          admin: { condition: (data) => data?.pageType === 'child', description: { ar: 'الصفحة الرئيسية التي تتبع لها هذه الصفحة الفرعية. يجب أن تكون بلغة الصفحة نفسها.', en: 'The main page this child page belongs to. It must be in the same language.' } } },
+        { name: 'related', label: { ar: 'صفحات مرتبطة', en: 'Related pages' }, type: 'relationship', relationTo: 'articles', hasMany: true, maxRows: MAX_RELATED_ARTICLES, maxDepth: 1,
+          admin: { description: { ar: 'صفحات ذات صلة تظهر روابطها في الاتجاهين تلقائيًا.', en: 'Related pages. Links are shown in both directions automatically.' } } },
       ],
     },
     { name: 'image', label: { ar: 'الصورة', en: 'Image' }, type: 'relationship', relationTo: 'media' },

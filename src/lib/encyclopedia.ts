@@ -1,5 +1,5 @@
 import kingBatch from '../../docs/editorial-batches/saudi-kings.json' with { type: 'json' };
-import type { BodyRole, EntityType, SiteType } from '../collections/public-articles';
+import type { BodyRole, EntityType, PageType, SiteType } from '../collections/public-articles';
 import type { RichNode } from './rich-text';
 
 /** Introductory editorial previews, not publication-approved encyclopedia articles. */
@@ -37,6 +37,9 @@ export type Entry = {
   key?: string;
   entityType?: EntityType;
   siteType?: SiteType;
+  /** Page hierarchy from the CMS; seed previews are main pages. */
+  pageType?: PageType;
+  isSectionHome?: boolean;
   parentKey?: string;
   relatedKeys?: string[];
   sources: { title: Localized; url: string }[];
@@ -45,6 +48,9 @@ export type Entry = {
   datePublished?: string;
   dateModified?: string;
 };
+/** What listings, navigation, search, sitemap and llms.txt read: an Entry without article text, facts and sources.
+ * Full entries (seed previews, article pages) are assignable to it. */
+export type EntrySummary = Omit<Entry, 'facts' | 'body' | 'sources'>;
 
 const l = (ar: string, en: string): Localized => ({ ar, en });
 const fact = (label: Localized, value: Localized): Entry['facts'][number] => ({ label, value });
@@ -74,7 +80,7 @@ export function resolveSectionLabel(section: string, locale: Locale, known?: Loc
   return seedLabel ? seedLabel[locale] : section;
 }
 
-export function matchesSection(entry: Entry, section: string): boolean {
+export function matchesSection(entry: EntrySummary, section: string): boolean {
   if (['people', 'rulers', 'notable-figures'].includes(section)) {
     return ['people', 'rulers', 'notable-figures'].includes(entry.section) || entry.kind === 'ruler' || entry.kind === 'notable';
   }
@@ -88,29 +94,29 @@ export const CONTEXTUAL_IMAGE = '/images/diriyah.jpg';
  * Newly published people never join automatically; edit this list to change the homepage. */
 export const homepageFigures = ['king-abdulaziz', 'king-saud', 'king-faisal', 'king-khalid', 'king-fahd', 'king-abdullah', 'king-salman', 'mohammed-bin-salman'] as const;
 
-export function homepageFigureEntries(items: Entry[]): Entry[] {
+export function homepageFigureEntries<T extends EntrySummary>(items: T[]): T[] {
   return homepageFigures.flatMap(slug => items.filter(item => item.section === 'people' && item.slug === slug).slice(0, 1));
 }
 
 /** Newest first by CMS publication date (then last update); undated seed previews keep their order after dated entries. */
-export function latestEntries(items: Entry[], count: number): Entry[] {
+export function latestEntries<T extends EntrySummary>(items: T[], count: number): T[] {
   const time = (value?: string) => (value ? Date.parse(value) : Number.NaN);
   return items.map((entry, index) => ({ entry, index })).sort((a, b) => {
     const [pa, pb] = [time(a.entry.datePublished), time(b.entry.datePublished)];
     if (Number.isNaN(pa) !== Number.isNaN(pb)) return Number.isNaN(pa) ? 1 : -1;
-    const modified = (entry: Entry, published: number) => time(entry.dateModified) || published;
+    const modified = (entry: EntrySummary, published: number) => time(entry.dateModified) || published;
     return (pb - pa) || (modified(b.entry, pb) - modified(a.entry, pa)) || a.index - b.index;
   }).slice(0, count).map(item => item.entry);
 }
 
-export function administrativeRegions(items: Entry[]): Entry[] {
+export function administrativeRegions<T extends EntrySummary>(items: T[]): T[] {
   return ['riyadh', 'makkah', 'madinah', 'qassim', 'eastern-province', 'asir', 'tabuk', 'hail', 'northern-borders', 'jazan', 'najran', 'bahah', 'jawf'].flatMap(slug => {
     const entry = items.find(item => item.section === 'regions' && item.slug === slug);
     return entry ? [entry] : [];
   });
 }
 
-export function saudiStateHistory(items: Entry[]): Entry[] {
+export function saudiStateHistory<T extends EntrySummary>(items: T[]): T[] {
   return ['first-saudi-state', 'second-saudi-state', 'third-saudi-state'].flatMap(slug => {
     const entry = items.find(item => item.section === 'history' && item.slug === slug);
     return entry ? [entry] : [];
@@ -638,7 +644,7 @@ export function normalizeSearch(value: string): string {
  * or the shared period. Preserves input order; returns a new array, even when
  * the query folds to empty. Publication/access filtering belongs to the caller.
  */
-export function searchEntries(items: Entry[], query: string, locale: Locale): Entry[] {
+export function searchEntries<T extends EntrySummary>(items: T[], query: string, locale: Locale): T[] {
   const normalized = normalizeSearch(query);
   if (!normalized) return items.slice();
 

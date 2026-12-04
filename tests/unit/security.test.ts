@@ -245,7 +245,14 @@ test('anonymous collection reads cannot request unlimited results or deep popula
     await boundPublicReads({ args, operation: 'find', req: request() } as unknown as Parameters<CollectionBeforeOperationHook>[0]);
     assert.ok(args.limit >= 1 && args.limit <= 100);
     assert.equal(args.depth, 2);
-    assert.equal(args.pagination, true);
+    // Skipping COUNT(*) is allowed; the result stays capped at 100 records per read.
+    assert.equal(args.pagination, false);
+  }
+  for (const options of [{}, { pagination: true }, { pagination: false }]) {
+    const args: { limit?: number; pagination?: boolean } = { ...options };
+    await boundPublicReads({ args, operation: 'find', req: request() } as unknown as Parameters<CollectionBeforeOperationHook>[0]);
+    assert.equal(args.limit, options.pagination === false ? 100 : 10, 'no read is unbounded');
+    assert.equal(args.pagination, options.pagination !== false);
   }
   const staff = { limit: 0, depth: 1, pagination: false };
   await boundPublicReads({ args: staff, operation: 'find', req: request('administrator') } as unknown as Parameters<CollectionBeforeOperationHook>[0]);

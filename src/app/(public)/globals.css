@@ -447,7 +447,20 @@ button, a { transition: color 180ms ease, background-color 180ms ease, border-co
 .nav-box li:not(:last-child)::after { content: '·'; margin-inline: 10px; color: var(--gold); }
 .article-content .nav-box a { text-decoration: none; }
 .nav-box [aria-current] { color: var(--deep-green); font-weight: 700; }
+/* Main page → child page links on section landing pages and page footers. */
+.page-link-tree, .page-link-tree ul { margin: 0; padding: 0; list-style: none; }
+.page-link-tree { display: grid; gap: 14px; }
+.page-link-tree > li { border: 1px solid var(--line); border-radius: 4px; background: var(--paper); }
+.page-link-tree > li > a { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; padding: 20px 22px; color: var(--deep-green); text-decoration: none; }
+.page-link-tree .page-link-title { font-size: 22px; font-weight: 800; line-height: 1.35; }
+.page-link-tree .page-link-summary { grid-column: 1; color: var(--muted); font-size: 17px; line-height: 1.65; }
+.page-link-tree > li > a > .arrow { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: var(--green); }
+.page-link-tree ul { display: grid; gap: 1px; margin: 0 22px 18px; padding: 0; border-block-start: 1px solid var(--line); }
+.page-link-tree ul a { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-block-size: 48px; padding: 10px 4px; color: var(--green); font-weight: 700; text-decoration: none; }
+.page-link-tree ul li + li { border-block-start: 1px solid var(--line); }
 @media (hover: hover) {
+  .page-link-tree > li > a:hover { background: #F0F5EB; }
+  .page-link-tree ul a:hover { text-decoration: underline; }
   .article-content .entity-list a:hover { border-color: #B9C5B4; box-shadow: var(--shadow); }
   .article-content .nav-box a:hover { text-decoration: underline; }
 }

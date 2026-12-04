@@ -1,4 +1,4 @@
-import type { Entry, Locale } from './encyclopedia';
+import type { Entry, EntrySummary, Locale } from './encyclopedia';
 import { articleImage } from './article-metadata';
 import { brand, intro, siteUrl } from './site';
 
@@ -35,7 +35,7 @@ export function breadcrumbs(items: { name: string; path: string }[]): Node {
   };
 }
 
-export function collectionPage(locale: Locale, name: string, description: string, path: string, entries: Entry[], entryURL: (entry: Entry) => string): Node {
+export function collectionPage(locale: Locale, name: string, description: string, path: string, entries: EntrySummary[], entryURL: (entry: EntrySummary) => string): Node {
   return {
     '@type': 'CollectionPage', '@id': absolute(path), url: absolute(path), name, description, inLanguage: locale,
     isPartOf: { '@id': websiteID(locale) },

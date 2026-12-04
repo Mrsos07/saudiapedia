@@ -72,11 +72,15 @@ test('section loading paginates safely instead of losing sections beyond the pub
     assert.equal(options.depth, 0);
     assert.equal(options.limit, 100);
     assert.deepEqual(options.sort, ['order', 'id']);
+    assert.equal((options as { pagination?: boolean }).pagination, false, 'no COUNT(*) per page');
     pages.push(options.page!);
-    return { docs: [{ slug: `section-${options.page}`, nameAr: 'قسم', nameEn: 'Section', order: options.page }], hasNextPage: options.page === 1 };
+    // A full first page is followed by a short one, which ends the read.
+    const count = options.page === 1 ? 100 : 1;
+    return { docs: Array.from({ length: count }, (_, index) => ({ slug: `section-${options.page}-${index}`, nameAr: 'قسم', nameEn: 'Section', order: options.page })) };
   } });
   assert.deepEqual(pages, [1, 2]);
-  assert.deepEqual(result.map(section => section.slug), ['section-1', 'section-2']);
+  assert.equal(result.length, 101);
+  assert.equal(result.at(-1)?.slug, 'section-2-0');
 });
 
 function field(collection: CollectionConfig, name: string) {

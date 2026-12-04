@@ -15,10 +15,13 @@ export const canReview = (req: Pick<PayloadRequest, 'user'>) =>
 export const boundPublicReads: CollectionBeforeOperationHook = ({ args, operation, req }) => {
   if (operation === 'find' && !hasRole(req, roles)) {
     const options = args as { limit?: number; depth?: number; pagination?: boolean };
-    const limit = typeof options.limit === 'number' && Number.isFinite(options.limit) ? options.limit : 10;
+    // Unpaginated reads without a limit (Payload's relationship population) get the maximum page, not 10.
+    const limit = typeof options.limit === 'number' && Number.isFinite(options.limit) ? options.limit : options.pagination === false ? 100 : 10;
     options.limit = limit === 0 ? 100 : Math.max(1, Math.min(100, Math.trunc(limit)));
     options.depth = Math.max(0, Math.min(2, typeof options.depth === 'number' && Number.isFinite(options.depth) ? options.depth : 1));
-    options.pagination = true;
+    // Every anonymous read stays bounded by the limit above (Payload applies LIMIT/OFFSET either way).
+    // pagination: false only skips Payload's COUNT(*); callers detect the last page by a short page.
+    options.pagination = options.pagination !== false;
   }
   return args;
 };

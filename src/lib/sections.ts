@@ -1,5 +1,5 @@
 import { cache } from 'react';
-import { cmsConfigured, type CMSReader } from './cms';
+import { cmsConfigured, PUBLIC_PAGE_SIZE, type CMSReader } from './cms';
 import { publicCache } from './public-cache';
 import { seedSectionLabels, type Localized, type SeedSection } from './encyclopedia';
 
@@ -25,14 +25,15 @@ export async function readSections(payload: CMSReader): Promise<SectionInfo[]> {
   const sections: SectionInfo[] = [];
   for (let page = 1; ; page += 1) {
     const result = await payload.find({
-      collection: 'sections', overrideAccess: false, user: null, depth: 0, limit: 100, page, sort: ['order', 'id'],
+      collection: 'sections', overrideAccess: false, user: null, depth: 0, limit: PUBLIC_PAGE_SIZE, page, pagination: false, sort: ['order', 'id'],
     });
     for (const doc of result.docs) {
       const section = decodeSection(doc);
       if (!section) throw new Error('CMS returned an invalid section. Editorial data repair is required.');
       sections.push(section);
     }
-    if (!result.hasNextPage) return sections;
+    // pagination: false skips Payload's COUNT(*); a short page is the last one.
+    if (result.docs.length < PUBLIC_PAGE_SIZE) return sections;
   }
 }
 

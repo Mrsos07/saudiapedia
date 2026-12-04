@@ -7,7 +7,7 @@ import { PhotoCredit, EntryCard } from '../../src/components/encyclopedia';
 import { PublicImage } from '../../src/components/public-image';
 import { mediaImageLoader } from '../../src/lib/media-image';
 import { decodePublicArticle } from '../../src/collections/public-articles';
-import { readCMSEntries, type CMSReader } from '../../src/lib/cms';
+import { readCMSArticle, type CMSReader } from '../../src/lib/cms';
 import { articleMetadata, safeCanonicalURL } from '../../src/lib/article-metadata';
 import { brand, pageMetadata, siteUrl, socialImage } from '../../src/lib/site';
 import type { Locale } from '../../src/lib/encyclopedia';
@@ -31,9 +31,9 @@ function document(locale: Locale, overrides: Record<string, unknown> = {}) {
 
 async function entry(ar: Record<string, unknown> = {}, en = ar) {
   const reader: CMSReader = { find: async () => ({
-    docs: [document('ar', ar), document('en', en)], hasNextPage: false,
+    docs: [document('ar', ar), document('en', en)],
   }) };
-  return (await readCMSEntries(reader))[0];
+  return (await readCMSArticle(reader, 'people', 'test-person'))!;
 }
 
 test('optional SEO and credits preserve legacy public entries and static fallback credits', async () => {

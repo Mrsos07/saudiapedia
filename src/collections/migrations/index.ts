@@ -4,6 +4,7 @@ import * as migration_20260910_174014_analytics_and_seo from './20260910_174014_
 import * as migration_20260910_174727_seo_field_naming from './20260910_174727_seo_field_naming';
 import * as migration_20260911_135151_manageable_sections from './20260911_135151_manageable_sections';
 import * as migration_20260928_111843_entity_structure_rich_text from './20260928_111843_entity_structure_rich_text';
+import * as migration_20261203_120000_page_hierarchy from './20261203_120000_page_hierarchy';
 
 export const migrations = [
   {
@@ -35,5 +36,10 @@ export const migrations = [
     up: migration_20260928_111843_entity_structure_rich_text.up,
     down: migration_20260928_111843_entity_structure_rich_text.down,
     name: '20260928_111843_entity_structure_rich_text'
+  },
+  {
+    up: migration_20261203_120000_page_hierarchy.up,
+    down: migration_20261203_120000_page_hierarchy.down,
+    name: '20261203_120000_page_hierarchy'
   },
 ];

@@ -1,5 +1,6 @@
 import { APIError, type CollectionBeforeChangeHook, type CollectionBeforeDeleteHook, type CollectionConfig } from 'payload';
 import { boundPublicReads, isAdmin, isStaff, nonEmpty } from './access';
+import { markNavigationChange, markNavigationDelete } from './public-content';
 
 type SectionDocument = { id: number | string; slug?: unknown };
 
@@ -52,7 +53,7 @@ export const Sections: CollectionConfig = {
   // fields. Only administrators create or delete sections; staff may adjust
   // display labels but not the slug (immutable, enforced below).
   access: { read: () => true, create: isAdmin, update: isStaff, delete: isAdmin },
-  hooks: { beforeOperation: [boundPublicReads], beforeChange: [enforceSectionSlugImmutable], beforeDelete: [protectReferencedSection] },
+  hooks: { beforeOperation: [boundPublicReads], beforeChange: [enforceSectionSlugImmutable], beforeDelete: [protectReferencedSection], afterChange: [markNavigationChange], afterDelete: [markNavigationDelete] },
   fields: [
     {
       name: 'slug', type: 'text', required: true, unique: true, label: { ar: 'الرابط المختصر', en: 'Slug' },

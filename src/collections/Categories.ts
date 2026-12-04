@@ -1,5 +1,6 @@
 import { APIError, type CollectionBeforeChangeHook, type CollectionBeforeDeleteHook, type CollectionConfig } from 'payload';
 import { boundPublicReads, isAdmin, isStaff, nonEmpty } from './access';
+import { markNavigationChange, markNavigationDelete } from './public-content';
 
 type CategoryDocument = { id: number | string; section?: unknown };
 
@@ -40,7 +41,7 @@ export const Categories: CollectionConfig = {
   },
   // Names/descriptions are public navigation data like section names (see Sections).
   access: { read: () => true, create: isStaff, update: isStaff, delete: isAdmin },
-  hooks: { beforeOperation: [boundPublicReads], beforeChange: [enforceCategorySection], beforeDelete: [protectReferencedCategory] },
+  hooks: { beforeOperation: [boundPublicReads], beforeChange: [enforceCategorySection], beforeDelete: [protectReferencedCategory], afterChange: [markNavigationChange], afterDelete: [markNavigationDelete] },
   fields: [
     {
       name: 'nameAr', type: 'text', required: true, label: { ar: 'الاسم بالعربية', en: 'Arabic name' },
