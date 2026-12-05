@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
-import type { PayloadRequest } from 'payload';
+import { isolateObjectProperty, type PayloadRequest } from 'payload';
 import { cmsConfigured, getCMSEntries, mergePair, PUBLIC_PAGE_SIZE, readCMSArticle, readCMSSummaries, type CMSReader } from '../../src/lib/cms';
 import { decodePublicArticle } from '../../src/collections/public-articles';
 import { readPairedArticles } from '../../src/collections/Articles';
@@ -276,6 +276,11 @@ test('anonymous pair decisions are shared within one request only; staff reads b
   // Relationship population and multi-page reads of one request reuse the check.
   assert.deepEqual(await readPairedArticles({ req }), { and: [publishedArticleWhere, { id: { in: [1, 2] } }] });
   assert.deepEqual(await readPairedArticles({ req }), { and: [publishedArticleWhere, { id: { in: [1, 2] } }] });
+  assert.equal(reads, 1);
+  // Payload wraps the same request in per-operation proxies (pages, population); they share the check too.
+  const proxied = isolateObjectProperty(isolateObjectProperty(req, 'transactionID'), 'transactionID');
+  assert.notEqual(proxied, req);
+  assert.deepEqual(await readPairedArticles({ req: proxied }), { and: [publishedArticleWhere, { id: { in: [1, 2] } }] });
   assert.equal(reads, 1);
   // A new request notices an unpublished translation immediately.
   docs = [article('ar')];

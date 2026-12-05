@@ -2,6 +2,7 @@
 //   node --import tsx scripts/measure-public-reads.ts seed      synthetic published pairs (adapter writes, no accounts)
 //   node --import tsx scripts/measure-public-reads.ts measure   one cold listing fill + cold article reads
 // Refuses any DATABASE_URL other than 127.0.0.1:55433 (see docs/verification.md). Never point it at Supabase.
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { getPayload, type Payload, type SanitizedConfig } from 'payload';
 
@@ -63,9 +64,10 @@ async function seed(payload: Payload) {
         pageType: index % 5 === 4 ? 'child' : 'main', isSectionHome: false, entityType: section === 'regions' ? 'region' : 'topic',
         image: index % 2 ? media.id : null, imageAlt: index % 2 ? `${locale} alt` : null, categoryRef: section === 'regions' ? category.id : null,
         parent: index % 5 === 4 ? ids[locale][index - 1] : null, related: ids[locale].slice(-3),
-        facts: Array.from({ length: 5 }, (_, row) => ({ label: `${locale} label ${row}`, value: `${locale} value ${row}` })),
-        body: Array.from({ length: 5 }, (_, row) => ({ heading: `${locale} heading ${row}`, role: 'overview', text: paragraph(locale, row), content: lexical(paragraph(locale, row)) })),
-        sources: Array.from({ length: 4 }, (_, row) => ({ title: `${locale} source ${row}`, url: `https://example.org/source-${index}-${row}` })),
+        // The adapter does not generate array row IDs (Payload's operation layer normally does).
+        facts: Array.from({ length: 5 }, (_, row) => ({ id: randomUUID(), label: `${locale} label ${row}`, value: `${locale} value ${row}` })),
+        body: Array.from({ length: 5 }, (_, row) => ({ id: randomUUID(), heading: `${locale} heading ${row}`, role: 'overview', text: paragraph(locale, row), content: lexical(paragraph(locale, row)) })),
+        sources: Array.from({ length: 4 }, (_, row) => ({ id: randomUUID(), title: `${locale} source ${row}`, url: `https://example.org/source-${index}-${row}` })),
         seoTitle: `${locale} seo ${index}`, seoDescription: `${locale} description ${index}`, noIndex: false,
       } } as never) as { id: number };
       ids[locale].push(doc.id);
@@ -106,3 +108,5 @@ try {
 } finally {
   await payload.destroy();
 }
+// Payload leaves timers and pools open after destroy(); end the one-off run explicitly.
+process.exit(0);

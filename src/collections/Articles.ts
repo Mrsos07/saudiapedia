@@ -36,17 +36,22 @@ function samePairStructure(ar: PairIdentity, en: PairIdentity): boolean {
     && ar.sources.every((url, index) => url === en.sources[index]);
 }
 
-/** One pair check per request object: relationship population (parent, related, rich-text links) and
- * multi-page public reads that share a req reuse it. A new request always runs a new check. */
-const pairChecks = new WeakMap<object, Promise<Where>>();
+/** One pair check per request: relationship population (parent, related, rich-text links) and multi-page
+ * public reads that share a req reuse it. A new request always runs a new check.
+ * Payload wraps the request in proxies per operation (isolateObjectProperty for transactionID), so object
+ * identity differs between pages and populations of one read. The proxies forward other properties to the
+ * original request, so the check is stored on it under a symbol rather than in a WeakMap keyed by identity. */
+const PAIR_CHECK = Symbol.for('kingdomsaudi.article-pair-check');
+type PairCheckHolder = { [PAIR_CHECK]?: Promise<Where> };
 
 export const readPairedArticles: Access = async ({ req }) => {
   if (hasRole(req, roles)) return true;
-  let check = pairChecks.get(req);
+  const holder = req as PayloadRequest & PairCheckHolder;
+  let check = holder[PAIR_CHECK];
   if (!check) {
-    check = eligiblePairs(req);
-    pairChecks.set(req, check);
-    check.catch(() => pairChecks.delete(req));
+    const pending = eligiblePairs(req);
+    holder[PAIR_CHECK] = check = pending;
+    pending.catch(() => { if (holder[PAIR_CHECK] === pending) delete holder[PAIR_CHECK]; });
   }
   return check;
 };
